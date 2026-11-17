@@ -24,21 +24,54 @@ class PaneTerminalView: LocalProcessTerminalView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         enableFileDrop()
+        terminalDelegate = clipboardGuard
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         enableFileDrop()
+        terminalDelegate = clipboardGuard
     }
 
     /// A seleção que o Cmd+A fez na caixa de prompt, para tirar as bordas da caixa
     /// ao copiar e para apagar o texto quando a próxima tecla pede isso.
     var promptSelection: (start: Position, end: Position)?
 
+    /// Delegate que segura o OSC 52 da cópia-ao-selecionar (ver ClipboardGuard).
+    /// `terminalDelegate` é weak: a view guarda a referência forte.
+    private lazy var clipboardGuard = ClipboardGuard(view: self)
+    /// Texto que o Claude Code selecionou com o mouse, à espera de um Cmd+C.
+    var heldSelection: (text: String, at: Date)?
+    var mouseIsDown = false
+    var lastMouseUp: Date?
+
+    override func mouseDown(with event: NSEvent) {
+        // Clicar desfaz a seleção do Claude Code; uma nova chega pelo próximo OSC 52.
+        heldSelection = nil
+        mouseIsDown = true
+        super.mouseDown(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        mouseIsDown = false
+        lastMouseUp = Date()
+        super.mouseUp(with: event)
+    }
+
+    /// Cmd+C e Editar > Copiar: a seleção do Cmd+A na caixa de prompt, senão a do
+    /// SwiftTerm, senão a que o Claude Code fez com o mouse. Sem nenhuma, não mexe
+    /// na área de transferência.
     override func copy(_ sender: Any?) {
-        guard let text = promptSelectionText() else { return super.copy(sender) }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        if let text = promptSelectionText() ?? terminalSelectionText ?? heldSelectionText {
+            writeToPasteboard(text)
+        }
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(copy(_:)) {
+            return terminalSelectionText != nil || heldSelectionText != nil
+        }
+        return super.validateUserInterfaceItem(item)
     }
 }
 
