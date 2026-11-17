@@ -23,6 +23,10 @@ final class Cockpit: ObservableObject {
     private(set) var terminals: [UUID: TerminalSession] = [:]
     private var webs: [UUID: WebPane] = [:]
     private var waiters: [UUID: [Waiter]] = [:]
+    /// Retorno automático: painel alvo → painel que mandou a tarefa. Quando o alvo termina (Stop),
+    /// a resposta é injetada no remetente. `replyBaseline` guarda a última resposta do alvo no envio.
+    private var replyTo: [UUID: UUID] = [:]
+    private var replyBaseline: [UUID: String?] = [:]
     /// Avisos de "painel terminou".
     let notices = Notices()
     /// Desde quando cada painel está trabalhando (para avisar só depois de trabalho real).
@@ -481,6 +485,7 @@ final class Cockpit: ObservableObject {
             term.refreshActualModel()
             term.injectedSinceStop = false
             resumeWaiters(pane)
+            deliverReply(from: pane)
             if let since = workingSince.removeValue(forKey: pane), Date().timeIntervalSince(since) >= Self.minWorkForNotice {
                 notifyFinished(pane)
                 if isTeamDone(after: pane) { teamFinished(lastPane: pane) }
@@ -493,9 +498,39 @@ final class Cockpit: ObservableObject {
             term.status = .exited
             workingSince[pane] = nil
             resumeWaiters(pane)
+            if let sender = replyTo.removeValue(forKey: pane) {
+                replyBaseline[pane] = nil
+                injectReply(to: sender, from: pane, text: "O painel encerrou sem responder.")
+            }
         default:
             break
         }
+    }
+
+    // MARK: Retorno automático
+
+    /// Injeta no remetente a resposta nova de `pane`, se alguém está esperando retorno dele.
+    /// O transcript pode atrasar: repete até a resposta mudar (como o wait_for_pane).
+    private func deliverReply(from pane: UUID) {
+        guard let sender = replyTo.removeValue(forKey: pane), let term = terminals[pane] else { return }
+        let previous = replyBaseline.removeValue(forKey: pane) ?? nil
+        Task { @MainActor in
+            var reply = term.lastReply()
+            for _ in 0..<15 where reply == nil || reply == previous {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                reply = term.lastReply()
+            }
+            var text = reply ?? term.screenText(lines: 60)
+            if text.count > 6000 { text = String(text.prefix(6000)) + "\n(cortada; use read_pane para ver tudo)" }
+            self.injectReply(to: sender, from: pane, text: text)
+        }
+    }
+
+    /// Não cria entrada em replyTo, para não virar pingue-pongue.
+    private func injectReply(to sender: UUID, from pane: UUID, text: String) {
+        guard let name = workspaces.pane(pane)?.name,
+              let target = terminals[sender], target.status != .exited else { return }
+        target.inject("[resposta de \(name)]\n\(text)")
     }
 
     // MARK: Aviso de "terminou"
@@ -663,8 +698,13 @@ final class Cockpit: ObservableObject {
                 guard let text = args["message"] as? String, !text.isEmpty else { return ("Falta message.", true) }
                 guard term.status != .exited else { return ("\(pane.name) está encerrado.", true) }
                 let raw = args["raw"] as? Bool ?? false
+                if !raw {
+                    replyTo[pane.id] = caller
+                    replyBaseline[pane.id] = term.lastReply()
+                }
                 term.inject(raw ? text : "[mensagem de \(me.name)]\n\(text)")
-                return ("Enviado para \(pane.name). Use wait_for_pane para esperar a resposta.", false)
+                return (raw ? "Enviado para \(pane.name)."
+                            : "Enviado para \(pane.name). Termine seu turno: a resposta chega sozinha como [resposta de \(pane.name)]. Use wait_for_pane só se precisar do resultado neste mesmo turno.", false)
             }
 
         case "read_pane":
@@ -684,6 +724,8 @@ final class Cockpit: ObservableObject {
             case .fail(let message): return (message, true)
             case .ok(let pane, let term):
                 let timeout = TimeInterval(args["timeout_seconds"] as? Int ?? 900)
+                // Quem espera aqui já recebe a resposta: evita entrega duplicada.
+                if replyTo[pane.id] == caller { replyTo[pane.id] = nil; replyBaseline[pane.id] = nil }
                 let previous = term.lastReply()
                 var waited = false
                 if term.status == .working || term.status == .starting || term.injectedSinceStop {
@@ -734,8 +776,11 @@ enum MCPTools {
     static let instructions = """
     Você está num painel do Duo, um app com vários Claude Code lado a lado no mesmo projeto. \
     Cada painel tem um nome curto (p1, p2...). Use list_panes para ver os outros, send_to_pane para \
-    pedir algo a outro painel, wait_for_pane para esperar a resposta e spawn_pane para abrir um novo \
-    painel com uma tarefa. Mensagens que chegam de outro painel começam com [mensagem de pN].
+    pedir algo a outro painel e spawn_pane para abrir um novo painel com uma tarefa. Depois do \
+    send_to_pane, termine seu turno: quando o outro painel terminar, a resposta chega sozinha, \
+    começando com [resposta de pN]. Use wait_for_pane só quando precisar do resultado dentro do mesmo \
+    turno. Mensagens que chegam de outro painel começam com [mensagem de pN]; ao receber uma tarefa, \
+    apenas termine com um resumo, sem mandar mensagem de volta.
     """
 
     static let definitions: [[String: Any]] = [
@@ -746,7 +791,7 @@ enum MCPTools {
         ],
         [
             "name": "send_to_pane",
-            "description": "Envia uma mensagem para outro painel, como se fosse digitada nele. O outro Claude Code começa a trabalhar nela.",
+            "description": "Envia uma mensagem para outro painel, como se fosse digitada nele. O outro Claude Code começa a trabalhar nela. Depois de enviar, termine seu turno: quando o outro painel terminar, a resposta chega sozinha como [resposta de pN].",
             "inputSchema": [
                 "type": "object",
                 "properties": [
@@ -772,7 +817,7 @@ enum MCPTools {
         ],
         [
             "name": "wait_for_pane",
-            "description": "Espera outro painel terminar o que está fazendo e devolve a resposta final dele.",
+            "description": "Espera outro painel terminar o que está fazendo e devolve a resposta final dele. Use só quando precisar do resultado dentro do mesmo turno; normalmente basta terminar o turno após send_to_pane, pois a resposta chega sozinha.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
