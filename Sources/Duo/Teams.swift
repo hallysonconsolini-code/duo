@@ -239,10 +239,13 @@ enum TeamPrompt {
         Membros podem entrar depois: use list_panes para ver a equipe atual antes de distribuir ou pedir algo.
 
         Comunicação: use as ferramentas do servidor MCP "duo". send_to_pane manda uma mensagem para um colega, \
-        wait_for_pane espera ele terminar e devolve a resposta final, read_pane lê a última resposta, list_panes \
-        mostra o estado de todos. Mensagens de colegas chegam começando com [mensagem de pN].
-        Quando um colega te passa uma tarefa, ele lê a sua resposta final com wait_for_pane: não precisa mandar \
-        mensagem de volta, apenas termine com um resumo objetivo.
+        read_pane lê a última resposta, list_panes mostra o estado de todos, wait_for_pane espera um colega \
+        terminar. Mensagens de colegas chegam começando com [mensagem de pN].
+        Depois do send_to_pane, termine seu turno: quando o colega terminar, a resposta chega sozinha como \
+        [resposta de pN], iniciando um novo turno. Use wait_for_pane só quando precisar do resultado dentro do \
+        mesmo turno.
+        Quando um colega te passa uma tarefa, a sua resposta final volta para ele automaticamente: não precisa \
+        mandar mensagem de volta, apenas termine com um resumo objetivo.
 
         ## Seu papel: \(myRole.title)\(myRole.blurb.isEmpty ? "" : " — \(myRole.blurb)")
 
