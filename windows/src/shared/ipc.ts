@@ -1,6 +1,7 @@
 import type { Role, RoleID } from './roles'
 import type { TeamSlot, TeamTemplate } from './teams'
-import type { Account, AppState, Catalog, NewMemberRequest, OpenTeamRequest } from './types'
+import type { Edge } from './layout'
+import type { Account, AppState, SplitNode, Catalog, NewMemberRequest, OpenTeamRequest } from './types'
 
 /** Canais de IPC entre main e renderer. */
 export const IPC = {
@@ -32,7 +33,21 @@ export const IPC = {
   roleArchive: 'duo:role-archive',
   teamSave: 'duo:team-save',
   teamRemove: 'duo:team-remove',
+  layoutApply: 'duo:layout-apply',
+  layoutBalance: 'duo:layout-balance',
+  layoutRemoveEmpty: 'duo:layout-remove-empty',
+  layoutSetZones: 'duo:layout-set-zones',
+  layoutSave: 'duo:layout-save',
+  layoutRemove: 'duo:layout-remove',
+  paneMoveToZone: 'duo:pane-move-to-zone',
+  paneMoveToNewZone: 'duo:pane-move-to-new-zone',
+  paneSwap: 'duo:pane-swap',
+  setSidebarVisible: 'duo:set-sidebar-visible',
+  uiCommand: 'duo:ui-command',
 } as const
+
+/** Pedidos do menu do app para a interface. */
+export type UICommand = 'saveLayout' | 'openLayoutPicker'
 
 /** Campos editáveis de uma conta. */
 export type AccountPatch = Partial<Pick<Account, 'name' | 'colorHex' | 'usesDefaultClaudeConfig'>>
@@ -81,4 +96,24 @@ export interface DuoAPI {
   roleArchive(id: RoleID): Promise<void>
   teamSave(name: string, slots: TeamSlot[]): Promise<TeamTemplate>
   teamRemove(id: string): Promise<void>
+
+  /** Aplica um modelo de zonas (pronto ou salvo) ao workspace. */
+  layoutApply(workspaceID: string, templateID: string): Promise<void>
+  /** Partes iguais em todas as divisões. */
+  layoutBalance(workspaceID: string): Promise<void>
+  layoutRemoveEmpty(workspaceID: string): Promise<void>
+  /** Grava as zonas depois de arrastar uma divisória (só se forem as mesmas zonas). */
+  layoutSetZones(workspaceID: string, zones: SplitNode): Promise<void>
+  /** Salva a forma das zonas atuais como modelo (layouts.json). */
+  layoutSave(workspaceID: string, name: string): Promise<void>
+  layoutRemove(templateID: string): Promise<void>
+  /** Leva o painel para outra zona (fica depois dos que já estão lá). */
+  paneMoveToZone(paneID: string, zone: string): Promise<void>
+  /** Cria uma zona no lado `edge` da zona `target` e põe o painel nela. */
+  paneMoveToNewZone(paneID: string, edge: Edge, target: string): Promise<void>
+  /** Troca dois painéis de lugar. */
+  paneSwap(a: string, b: string): Promise<void>
+  setSidebarVisible(visible: boolean): Promise<void>
+  /** Pedidos do menu do app (ex.: salvar layout). */
+  onUICommand(cb: (command: UICommand) => void): () => void
 }

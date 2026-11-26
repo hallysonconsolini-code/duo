@@ -1,15 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { type AppState, type Catalog, type PaneRuntime, type PaneSpec, type Workspace, statusLabel, zoneIDs } from '@shared/types'
+import { useEffect, useRef, useState } from 'react'
+import type { AppState, Catalog, PaneRuntime, PaneSpec, Workspace } from '@shared/types'
+import { statusLabel } from '@shared/types'
+import { type PaneDragHandlers, PaneGrid } from './layout/PaneGrid'
+import { LayoutPicker } from './layout/LayoutPicker'
 import { Settings } from './Settings'
 import { RolePicker, TeamSetup } from './TeamSetup'
 import { fitTerminal, focusTerminal, pruneTerminals, terminalFor } from './terminals'
+import { DuoIcon } from './ui'
 import { UiGallery } from './ui/UiGallery'
 
-const empty: AppState = { accounts: [], workspaces: [], runtime: {}, ready: false }
-const emptyCatalog: Catalog = { roles: [], archivedInUse: [], teams: [], lastAccounts: {} }
+const empty: AppState = { accounts: [], workspaces: [], runtime: {}, ready: false, sidebarVisible: true }
+const emptyCatalog: Catalog = { roles: [], archivedInUse: [], teams: [], lastAccounts: {}, layouts: [] }
 
 /** Tela de equipe aberta: `workspaceID` = adicionar ao workspace; sem ele = nova equipe. */
 type Setup = { workspaceID?: string } | undefined
+
+const isMac = () => window.duo.platform === 'darwin'
 
 export function App() {
   const [state, setState] = useState<AppState>(empty)
@@ -19,23 +25,31 @@ export function App() {
   const [settings, setSettings] = useState(false)
   // Abrir a tela de equipe fecha os Ajustes.
   useEffect(() => { if (setup) setSettings(false) }, [setup])
+  /** Contadores de pedidos do menu do app para o botão de layout. */
+  const [layoutOpen, setLayoutOpen] = useState(0)
+  const [layoutNaming, setLayoutNaming] = useState(0)
 
   useEffect(() => {
     const offState = window.duo.onState(setState)
     const offCatalog = window.duo.onCatalog(setCatalog)
+    const offUI = window.duo.onUICommand((command) => {
+      if (command === 'saveLayout') setLayoutNaming((n) => n + 1)
+      else setLayoutOpen((n) => n + 1)
+    })
     void window.duo.getState().then(setState)
     void window.duo.getCatalog().then(setCatalog)
     return () => {
       offState()
       offCatalog()
+      offUI()
     }
   }, [])
 
   // Novo membro: Ctrl+Shift+T (conta do painel em foco) e Ctrl+Shift+Alt+T (outra conta).
-  // Provisório: Ctrl+T sozinho é atalho do próprio Claude Code (lista de tarefas).
+  // Ctrl+T sozinho é atalho do próprio Claude Code (lista de tarefas).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const mod = window.duo.platform === 'darwin' ? e.metaKey : e.ctrlKey
+      const mod = isMac() ? e.metaKey : e.ctrlKey
       if (!mod || !e.shiftKey || e.code !== 'KeyT' || !state.selectedID) return
       e.preventDefault()
       e.stopPropagation()
@@ -53,15 +67,41 @@ export function App() {
   if (window.duoUiGallery) return <UiGallery />
 
   const selected = state.workspaces.find((w) => w.id === state.selectedID)
+  /** Nova equipe ou Ajustes ocupando a área central no lugar dos painéis. */
+  const screenOpen = !!setup || settings
 
   return (
     <div className="app">
-      <header className="tabs">
+      <header className="titlebar">
+        <button
+          className="titlebar-icon"
+          title={`Mostrar/Esconder barra lateral (${isMac() ? '⌃⌘S' : 'Ctrl+Alt+S'})`}
+          onClick={() => void window.duo.setSidebarVisible(!state.sidebarVisible)}
+        >
+          <DuoIcon symbol="sidebar.left" size={14} />
+        </button>
+        <span className="titlebar-name">Duo</span>
+        <div className="spacer" />
+        <LayoutPicker
+          ws={screenOpen ? undefined : selected}
+          layouts={catalog.layouts}
+          openRequest={layoutOpen}
+          namingRequest={layoutNaming}
+        />
+        <span className="hint">
+          <b>{isMac() ? '⇧⌘T' : 'Ctrl+Shift+T'}</b> novo membro
+        </span>
+        <span className="hint">
+          <b>{isMac() ? '⌥⇧⌘T' : 'Ctrl+Shift+Alt+T'}</b> outra conta
+        </span>
+      </header>
+      <nav className="tabs">
         {state.workspaces.map((ws) => (
           <div
             key={ws.id}
-            className={`tab ${ws.id === state.selectedID ? 'tab-on' : ''}`}
+            className={`tab ${ws.id === state.selectedID && !screenOpen ? 'tab-on' : ''}`}
             onClick={() => {
+              setSetup(undefined)
               setSettings(false)
               void window.duo.selectWorkspace(ws.id)
             }}
@@ -93,88 +133,111 @@ export function App() {
         >
           Ajustes
         </button>
-        {selected && (
+        {selected && !screenOpen && (
           <>
             <button className="ghost" onClick={() => setSetup({ workspaceID: selected.id })}>
               + Equipe aqui
             </button>
-            <button
-              className="ghost"
-              onClick={() => void window.duo.newMember({ workspaceID: selected.id, focusedPaneID: focused })}
-            >
+            <button className="ghost" onClick={() => void window.duo.newMember({ workspaceID: selected.id, focusedPaneID: focused })}>
               + Membro
-            </button>
-            <button
-              className="ghost"
-              onClick={() => void window.duo.newMember({ workspaceID: selected.id, focusedPaneID: focused, otherAccount: true })}
-            >
-              + Membro (outra conta)
             </button>
           </>
         )}
-      </header>
-      <main className="content">
-        {!state.ready && <div className="empty">Iniciando…</div>}
-        {state.ready && setup && (
-          <TeamSetup state={state} catalog={catalog} workspaceID={setup.workspaceID} onClose={() => setSetup(undefined)} />
+      </nav>
+      <div className="body">
+        {state.sidebarVisible && (
+          <Sidebar state={state} catalog={catalog} ws={screenOpen ? undefined : selected} focused={focused} onFocus={setFocused} />
         )}
-        {state.ready && settings && !setup && <Settings state={state} onClose={() => setSettings(false)} />}
-        {state.ready && !setup && !settings && !selected && (
-          <div className="empty">
-            <p>Nenhum workspace aberto.</p>
-            <button className="primary" onClick={() => setSetup({})}>
-              Nova equipe
-            </button>
-          </div>
-        )}
-        {state.ready && !setup && !settings && selected && (
-          <WorkspaceView ws={selected} state={state} catalog={catalog} focused={focused} onFocus={setFocused} />
-        )}
-      </main>
+        <main className="content">
+          {!state.ready && <div className="empty">Iniciando…</div>}
+          {state.ready && setup && (
+            <TeamSetup state={state} catalog={catalog} workspaceID={setup.workspaceID} onClose={() => setSetup(undefined)} />
+          )}
+          {state.ready && settings && !setup && <Settings state={state} onClose={() => setSettings(false)} />}
+          {state.ready && !screenOpen && !selected && (
+            <div className="empty">
+              <p>Nenhum workspace aberto.</p>
+              <button className="primary" onClick={() => setSetup({})}>
+                Nova equipe
+              </button>
+            </div>
+          )}
+          {state.ready && !screenOpen && selected && (
+            <WorkspaceView ws={selected} state={state} catalog={catalog} focused={focused} onFocus={setFocused} />
+          )}
+        </main>
+      </div>
     </div>
   )
 }
 
-/**
- * Painéis do workspace. A Fase 1 tem uma zona só (grid automático); cada zona do modelo
- * já é renderizada como uma área própria para as zonas de encaixe entrarem depois.
- */
-function WorkspaceView(props: { ws: Workspace; state: AppState; catalog: Catalog; focused?: string; onFocus(id: string): void }) {
-  const { ws } = props
-  const zones = useMemo(() => zoneIDs(ws.zones ?? { zone: ws.id }), [ws.zones, ws.id])
+/** Barra lateral: painéis do workspace e contas (Sidebar do Views.swift). */
+function Sidebar(props: { state: AppState; catalog: Catalog; ws?: Workspace; focused?: string; onFocus(id: string): void }) {
+  const roles = [...props.catalog.roles, ...props.catalog.archivedInUse]
   return (
-    <div className="zones">
-      {zones.map((zone) => (
-        <ZoneGrid key={zone} panes={ws.panes.filter((p) => (p.zone ?? ws.id) === zone)} {...props} />
+    <aside className="sidebar">
+      <div className="side-label">PAINÉIS</div>
+      <div className="side-list">
+        {!props.ws && <div className="side-empty">A equipe aparece aqui ao abrir.</div>}
+        {props.ws?.panes.map((pane, i) => {
+          const status = props.state.runtime[pane.id]?.status ?? 'starting'
+          const role = pane.role ? roles.find((r) => r.id === pane.role) : undefined
+          const account = props.state.accounts.find((a) => a.id === pane.accountID)
+          return (
+            <div
+              key={pane.id}
+              className={`side-row ${props.focused === pane.id ? 'side-row-on' : ''}`}
+              onClick={() => props.onFocus(pane.id)}
+              title={pane.directory}
+            >
+              <span className={`dot dot-${status}`} />
+              <b>{pane.name}</b>
+              {role ? (
+                <span style={{ color: role.colorHex }}>{role.short}</span>
+              ) : (
+                <span style={{ color: account?.colorHex }}>{account?.name.toLowerCase()}</span>
+              )}
+              <span className="spacer" />
+              <span className="side-index">{i + 1}</span>
+            </div>
+          )
+        })}
+      </div>
+      <div className="side-label side-label-top">CONTAS</div>
+      {props.state.accounts.map((a) => (
+        <div key={a.id} className="side-row" title={a.configDir}>
+          <span className="dot" style={{ background: a.colorHex }} />
+          <span>{a.name}</span>
+        </div>
       ))}
-    </div>
+    </aside>
   )
 }
 
-function ZoneGrid(props: { panes: PaneSpec[]; state: AppState; catalog: Catalog; focused?: string; onFocus(id: string): void }) {
-  const n = props.panes.length
-  const cols = Math.max(1, Math.ceil(Math.sqrt(n)))
-  const rows = Math.max(1, Math.ceil(n / cols))
+function WorkspaceView(props: { ws: Workspace; state: AppState; catalog: Catalog; focused?: string; onFocus(id: string): void }) {
+  const { state } = props
   return (
-    <div className="grid" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)`, gridTemplateRows: `repeat(${rows}, 1fr)` }}>
-      {props.panes.map((pane) => (
+    <PaneGrid
+      ws={props.ws}
+      renderPane={(pane, drag) => (
         <PaneView
-          key={pane.id}
           pane={pane}
-          runtime={props.state.runtime[pane.id]}
+          drag={drag}
+          runtime={state.runtime[pane.id]}
           catalog={props.catalog}
-          accountName={props.state.accounts.find((a) => a.id === pane.accountID)?.name ?? '?'}
-          accountColor={props.state.accounts.find((a) => a.id === pane.accountID)?.colorHex ?? '#B6B7C0'}
+          accountName={state.accounts.find((a) => a.id === pane.accountID)?.name ?? '?'}
+          accountColor={state.accounts.find((a) => a.id === pane.accountID)?.colorHex ?? '#B6B7C0'}
           focused={props.focused === pane.id}
           onFocus={() => props.onFocus(pane.id)}
         />
-      ))}
-    </div>
+      )}
+    />
   )
 }
 
 function PaneView(props: {
   pane: PaneSpec
+  drag: PaneDragHandlers
   runtime?: PaneRuntime
   catalog: Catalog
   accountName: string
@@ -209,8 +272,11 @@ function PaneView(props: {
     : undefined
 
   return (
-    <section className={`pane ${props.focused ? 'pane-on' : ''}`} onMouseDown={props.onFocus}>
-      <div className="pane-bar">
+    <section
+      className={`pane ${props.focused ? 'pane-on' : ''} ${props.drag.moving ? 'pane-moving' : ''}`}
+      onMouseDown={props.onFocus}
+    >
+      <div className="pane-bar" onPointerDown={props.drag.onBarPointerDown}>
         <span className={`dot dot-${status}`} title={statusLabel[status]} />
         <strong>{pane.name}</strong>
         {role && (

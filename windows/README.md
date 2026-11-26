@@ -16,10 +16,13 @@ Electron + React + TypeScript. Porte do app Mac (`../Sources/Duo`), que não é 
   - `claudeCommand.ts`: acha o `claude` no PATH (`claude.exe`, shim `claude.cmd` do npm rodado como `node cli.js`, senão `cmd.exe /c`).
   - `stores.ts`, `paths.ts`: contas e workspaces em `%APPDATA%\Duo` (JSON igual ao do Mac).
   - `roleStore.ts`, `teamStore.ts`: papéis (roles.json), equipes (teams.json) e última conta por papel (team-accounts.json).
+  - `zones.ts`, `layoutStore.ts`: operações de zona do workspace e modelos salvos (layouts.json).
   - `worktrees.ts`: `.claude/worktrees/duo-pN` na branch `duo/pN` quando há 2+ membros que escrevem código.
 - `src/preload`: `window.duo` (IPC tipado em `src/shared/ipc.ts`).
-- `src/renderer`: React. Um xterm.js por painel, guardado fora do React (`terminals.ts`), então mover painéis não recria o terminal.
-- `src/shared`: tipos, papéis e equipes. O renderer só usa `import type` de `roles.ts`/`teams.ts`.
+- `src/renderer`: React. `layout/PaneGrid.tsx` posiciona tudo em absoluto e numa ordem de DOM fixa (por id); arrastar, trocar de modelo e redimensionar só mudam retângulos. Um xterm.js por painel, guardado fora do React (`terminals.ts`), então mover painéis não recria o terminal.
+- `src/shared`: tipos, papéis, equipes e `layout.ts` (árvore de zonas e grid, porte puro de SplitLayout/GridLayout). O renderer só usa `import type` de `roles.ts`/`teams.ts`.
+
+`npm run dev` roda antes `scripts/dev-deps.mjs`: com npm que não roda scripts de instalação, baixa o Electron e torna executável o spawn-helper do node-pty.
 
 ## Variáveis de desenvolvimento
 - `DUO_DATA_DIR`: pasta de dados. Fora do Windows o padrão é `Duo Windows Dev`, para não misturar com o app Mac.

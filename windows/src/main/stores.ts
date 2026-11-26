@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { Paths } from './paths'
+import { syncZones } from './zones'
 import type { AccountPatch } from '@shared/ipc'
-import { type Account, type AccountInfo, type PaneSpec, type Workspace, accountPalette, zoneIDs } from '@shared/types'
+import { type Account, type AccountInfo, type PaneSpec, type Workspace, accountPalette } from '@shared/types'
 
 export const newID = (): string => randomUUID().toUpperCase()
 
@@ -99,29 +100,11 @@ export class AccountStore {
   }
 }
 
-/** Garante zonas e uma zona válida para cada painel (Workspace.syncZones do Mac). */
-export function syncZones(ws: Workspace): void {
-  if (!ws.zones) ws.zones = { zone: ws.id }
-  const ids = zoneIDs(ws.zones)
-  const valid = new Set(ids)
-  for (const pane of ws.panes) {
-    if (!pane.zone || !valid.has(pane.zone)) pane.zone = zoneForNewPane(ws)
-  }
-}
-
-/** Zona com menos painéis (vazias primeiro); no empate, a última. */
-export function zoneForNewPane(ws: Workspace): string {
-  const ids = zoneIDs(ws.zones ?? { zone: ws.id })
-  const counts = new Map<string, number>()
-  for (const p of ws.panes) if (p.zone) counts.set(p.zone, (counts.get(p.zone) ?? 0) + 1)
-  let best = ids[0]
-  for (const id of ids) if ((counts.get(id) ?? 0) <= (counts.get(best) ?? 0)) best = id
-  return best
-}
-
 export class WorkspaceStore {
   workspaces: Workspace[]
   selectedID?: string
+  /** Barra lateral visível; lembrada entre aberturas. */
+  sidebarVisible = true
   private saveTimer?: NodeJS.Timeout
 
   constructor() {
@@ -132,7 +115,8 @@ export class WorkspaceStore {
       syncZones(ws)
       return ws
     })
-    const prefs = readJSON<{ selectedWorkspace?: string }>(Paths.prefsFile)
+    const prefs = readJSON<{ selectedWorkspace?: string; sidebarVisible?: boolean }>(Paths.prefsFile)
+    this.sidebarVisible = prefs?.sidebarVisible ?? true
     this.selectedID = this.workspaces.find((w) => w.id === prefs?.selectedWorkspace)?.id ?? this.workspaces[0]?.id
   }
 
@@ -162,7 +146,7 @@ export class WorkspaceStore {
     if (this.saveTimer) clearTimeout(this.saveTimer)
     this.saveTimer = undefined
     writeJSON(Paths.workspacesFile, this.workspaces)
-    writeJSON(Paths.prefsFile, { selectedWorkspace: this.selectedID })
+    writeJSON(Paths.prefsFile, { selectedWorkspace: this.selectedID, sidebarVisible: this.sidebarVisible })
   }
 }
 
