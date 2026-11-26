@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { type AppState, type Catalog, type PaneRuntime, type PaneSpec, type Workspace, statusLabel, zoneIDs } from '@shared/types'
+import { Settings } from './Settings'
 import { RolePicker, TeamSetup } from './TeamSetup'
 import { fitTerminal, focusTerminal, pruneTerminals, terminalFor } from './terminals'
 import { UiGallery } from './ui/UiGallery'
@@ -15,6 +16,9 @@ export function App() {
   const [catalog, setCatalog] = useState<Catalog>(emptyCatalog)
   const [focused, setFocused] = useState<string>()
   const [setup, setSetup] = useState<Setup>()
+  const [settings, setSettings] = useState(false)
+  // Abrir a tela de equipe fecha os Ajustes.
+  useEffect(() => { if (setup) setSettings(false) }, [setup])
 
   useEffect(() => {
     const offState = window.duo.onState(setState)
@@ -57,7 +61,10 @@ export function App() {
           <div
             key={ws.id}
             className={`tab ${ws.id === state.selectedID ? 'tab-on' : ''}`}
-            onClick={() => void window.duo.selectWorkspace(ws.id)}
+            onClick={() => {
+              setSettings(false)
+              void window.duo.selectWorkspace(ws.id)
+            }}
             title={ws.directory}
           >
             <span>{ws.name}</span>
@@ -77,6 +84,15 @@ export function App() {
           +
         </button>
         <div className="spacer" />
+        <button
+          className="ghost"
+          onClick={() => {
+            setSetup(undefined)
+            setSettings(true)
+          }}
+        >
+          Ajustes
+        </button>
         {selected && (
           <>
             <button className="ghost" onClick={() => setSetup({ workspaceID: selected.id })}>
@@ -102,7 +118,8 @@ export function App() {
         {state.ready && setup && (
           <TeamSetup state={state} catalog={catalog} workspaceID={setup.workspaceID} onClose={() => setSetup(undefined)} />
         )}
-        {state.ready && !setup && !selected && (
+        {state.ready && settings && !setup && <Settings state={state} onClose={() => setSettings(false)} />}
+        {state.ready && !setup && !settings && !selected && (
           <div className="empty">
             <p>Nenhum workspace aberto.</p>
             <button className="primary" onClick={() => setSetup({})}>
@@ -110,7 +127,7 @@ export function App() {
             </button>
           </div>
         )}
-        {state.ready && !setup && selected && (
+        {state.ready && !setup && !settings && selected && (
           <WorkspaceView ws={selected} state={state} catalog={catalog} focused={focused} onFocus={setFocused} />
         )}
       </main>
