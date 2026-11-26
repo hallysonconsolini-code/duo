@@ -11,6 +11,10 @@ files:
   - "!node_modules/node-pty/prebuilds/linux-*/**"
   - "!node_modules/node-pty/prebuilds/win32-arm64/**"
   - "!node_modules/node-pty/**/*.pdb"
+# Sons dos avisos fora do asar: no app empacotado ficam em process.resourcesPath/sounds.
+extraResources:
+  - from: resources/sounds
+    to: sounds
 asarUnpack:
   - node_modules/node-pty/**
 # node-pty já traz o binário win32-x64 (N-API) em prebuilds/; não recompilar no Mac.
