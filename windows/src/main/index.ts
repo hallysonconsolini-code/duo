@@ -1,14 +1,16 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BrowserWindow, Menu, app, dialog, ipcMain } from 'electron'
+import { BrowserWindow, Menu, type MenuItemConstructorOptions, app, dialog, ipcMain } from 'electron'
 import { Cockpit } from './cockpit'
-import { type AccountPatch, IPC } from '@shared/ipc'
+import { type AccountPatch, IPC, type UICommand } from '@shared/ipc'
+import type { Edge } from '@shared/layout'
 import type { Role } from '@shared/roles'
 import type { TeamSlot } from '@shared/teams'
 import type { NewMemberRequest, OpenTeamRequest } from '@shared/types'
 
 let win: BrowserWindow | undefined
 let stateTimer: NodeJS.Timeout | undefined
+let menuTimer: NodeJS.Timeout | undefined
 
 const cockpit = new Cockpit({
   version: app.getVersion(),
@@ -19,6 +21,13 @@ const cockpit = new Cockpit({
       stateTimer = undefined
       win?.webContents.send(IPC.state, cockpit.state())
     }, 30)
+  },
+  layoutChanged() {
+    if (menuTimer) return
+    menuTimer = setTimeout(() => {
+      menuTimer = undefined
+      buildMenu()
+    }, 50)
   },
   catalogChanged() {
     win?.webContents.send(IPC.catalog, cockpit.catalog())
@@ -65,6 +74,53 @@ function scheduleSnapshot(target: BrowserWindow): void {
     const image = await target.webContents.capturePage()
     writeFileSync(path, image.toPNG())
   }, delay * 1000)
+}
+
+const sendUI = (command: UICommand) => win?.webContents.send(IPC.uiCommand, command)
+
+/**
+ * Menu do app. No Windows fica escondido (Alt mostra), mas os atalhos funcionam.
+ * Painel > Layout tem os modelos (o atual marcado), equilibrar e remover zonas vazias.
+ */
+function buildMenu(): void {
+  const isMac = process.platform === 'darwin'
+  const hasWorkspace = !!cockpit.workspaces.selected
+  const current = cockpit.currentTemplateID()
+  const layoutItems: MenuItemConstructorOptions[] = [
+    ...cockpit.layouts.all.map(
+      (t): MenuItemConstructorOptions => ({
+        label: t.name,
+        type: 'checkbox',
+        checked: t.id === current,
+        enabled: hasWorkspace,
+        click: () => cockpit.applyTemplate(undefined, t.id),
+      }),
+    ),
+    { type: 'separator' },
+    { label: 'Equilibrar zonas', enabled: hasWorkspace, click: () => cockpit.balanceZones() },
+    { label: 'Remover zonas vazias', enabled: cockpit.hasEmptyZone(), click: () => cockpit.removeEmptyZones() },
+    { type: 'separator' },
+    { label: 'Salvar layout atual como modelo…', enabled: hasWorkspace, click: () => sendUI('saveLayout') },
+  ]
+  const template: MenuItemConstructorOptions[] = [
+    ...(isMac ? [{ role: 'appMenu' as const }] : []),
+    { role: 'editMenu' },
+    {
+      label: 'Painel',
+      submenu: [
+        {
+          label: cockpit.workspaces.sidebarVisible ? 'Esconder barra lateral' : 'Mostrar barra lateral',
+          accelerator: isMac ? 'Ctrl+Cmd+S' : 'Ctrl+Alt+S',
+          click: () => cockpit.setSidebarVisible(!cockpit.workspaces.sidebarVisible),
+        },
+        { type: 'separator' },
+        { label: 'Layout', submenu: layoutItems },
+      ],
+    },
+    ...(app.isPackaged ? [] : [{ role: 'viewMenu' as const }]),
+    { role: 'windowMenu' },
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
 async function chooseFolder(): Promise<string | undefined> {
@@ -115,6 +171,18 @@ function registerIPC(): void {
   ipcMain.handle(IPC.roleRestore, (_e, id: string) => roleChanged(cockpit.roles.restore(id)))
   ipcMain.handle(IPC.roleArchive, (_e, id: string) => roleChanged(cockpit.roles.archive(id)))
   ipcMain.handle(IPC.teamSave, (_e, name: string, slots: TeamSlot[]) => roleChanged(cockpit.teams.saveTemplate(name, slots)))
+  ipcMain.handle(IPC.layoutApply, (_e, ws: string, id: string) => cockpit.applyTemplate(ws, id))
+  ipcMain.handle(IPC.layoutBalance, (_e, ws: string) => cockpit.balanceZones(ws))
+  ipcMain.handle(IPC.layoutRemoveEmpty, (_e, ws: string) => cockpit.removeEmptyZones(ws))
+  ipcMain.handle(IPC.layoutSetZones, (_e, ws: string, zones: unknown) => cockpit.setZones(ws, zones))
+  ipcMain.handle(IPC.layoutSave, (_e, ws: string, name: string) => cockpit.saveLayout(ws, String(name ?? '')))
+  ipcMain.handle(IPC.layoutRemove, (_e, id: string) => cockpit.removeLayout(id))
+  ipcMain.handle(IPC.paneMoveToZone, (_e, pane: string, zone: string) => cockpit.movePaneToZone(pane, zone))
+  ipcMain.handle(IPC.paneMoveToNewZone, (_e, pane: string, edge: Edge, target: string) => {
+    if (['left', 'right', 'top', 'bottom'].includes(edge)) cockpit.movePaneToNewZone(pane, edge, target)
+  })
+  ipcMain.handle(IPC.paneSwap, (_e, a: string, b: string) => cockpit.swapPanes(a, b))
+  ipcMain.handle(IPC.setSidebarVisible, (_e, visible: boolean) => cockpit.setSidebarVisible(!!visible))
   ipcMain.handle(IPC.teamRemove, (_e, id: string) => roleChanged(cockpit.teams.remove(id)))
   ipcMain.handle(IPC.closeWorkspace, (_e, id: string) => cockpit.closeWorkspace(id))
   ipcMain.handle(IPC.selectWorkspace, (_e, id: string) => cockpit.selectWorkspace(id))
@@ -141,7 +209,7 @@ if (!app.requestSingleInstanceLock()) {
   })
   app.whenReady().then(async () => {
     app.setAppUserModelId('com.hallysonconsolini.duo')
-    if (app.isPackaged) Menu.setApplicationMenu(null)
+    buildMenu()
     registerIPC()
     createWindow()
     try {

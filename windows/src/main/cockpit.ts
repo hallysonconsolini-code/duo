@@ -4,7 +4,11 @@ import { Bridge, type BridgeRequest, type BridgeResponse } from './bridge'
 import { definitions, instructions } from './mcpTools'
 import { Paths } from './paths'
 import { RoleStore } from './roleStore'
-import { AccountStore, WorkspaceStore, newID, syncZones, zoneForNewPane } from './stores'
+import { AccountStore, WorkspaceStore, newID } from './stores'
+import { LayoutStore } from './layoutStore'
+import * as Zones from './zones'
+import { syncZones, zoneForNewPane } from './zones'
+import { type Edge, balanced as balancedZones, isBuiltInLayout, sameShape } from '@shared/layout'
 import { TeamStore } from './teamStore'
 import { TerminalSession } from './terminal'
 import { createWorktree } from './worktrees'
@@ -32,6 +36,8 @@ export interface CockpitHost {
   stateChanged(): void
   /** Papéis, equipes ou contas por papel mudaram. */
   catalogChanged(): void
+  /** Zonas, modelos ou barra lateral mudaram (o menu Painel > Layout se refaz). */
+  layoutChanged?(): void
   /** Saída de um terminal. */
   ptyData(paneID: string, data: string): void
   /** Pergunta sim/não ao usuário. */
@@ -54,6 +60,7 @@ export class Cockpit {
   readonly workspaces = new WorkspaceStore()
   readonly roles = new RoleStore(Paths.rolesFile)
   readonly teams = new TeamStore(Paths.teamsFile, Paths.teamAccountsFile)
+  readonly layouts = new LayoutStore(Paths.layoutsFile)
   readonly terminals = new Map<string, TerminalSession>()
   ready = false
 
@@ -93,6 +100,7 @@ export class Cockpit {
       accounts: this.accounts.infos,
       workspaces: this.workspaces.workspaces,
       selectedID: this.workspaces.selectedID,
+      sidebarVisible: this.workspaces.sidebarVisible,
       runtime,
       ready: this.ready,
     }
@@ -110,12 +118,14 @@ export class Cockpit {
       archivedInUse: [...inUse].filter((id) => !this.roles.isAvailable(id)).map(info),
       teams: this.teams.all,
       lastAccounts: this.teams.lastAccounts,
+      layouts: this.layouts.all.map((t) => ({ ...t, builtIn: isBuiltInLayout(t.id) })),
     }
   }
 
   private changed(): void {
     this.workspaces.save()
     this.host.stateChanged()
+    this.host.layoutChanged?.()
   }
 
   // MARK: Painéis
@@ -167,6 +177,7 @@ export class Cockpit {
     if (!this.workspaces.workspaces.some((w) => w.id === id)) return
     this.workspaces.selectedID = id
     this.changed()
+    this.host.layoutChanged?.()
   }
 
   /** O painel novo entra na zona com menos painéis. */
@@ -189,6 +200,90 @@ export class Cockpit {
     if (kind === 'claude' && !pane.awaitingRole) this.launch(pane, prompt)
     this.changed()
     return pane
+  }
+
+  // MARK: Zonas e layout
+
+  private workspace(id?: string): Workspace | undefined {
+    return this.workspaces.workspaces.find((w) => w.id === (id ?? this.workspaces.selectedID))
+  }
+
+  /** Mexe nas zonas de um workspace. Só os frames mudam: os terminais continuam os mesmos. */
+  private editZones(workspaceID: string | undefined, change: (ws: Workspace) => void): void {
+    const ws = this.workspace(workspaceID)
+    if (!ws) return
+    change(ws)
+    syncZones(ws)
+    this.changed()
+    this.host.layoutChanged?.()
+  }
+
+  /** Modelo pronto ou salvo cuja forma é a do workspace (para marcar no menu e nas miniaturas). */
+  currentTemplateID(workspaceID?: string): string | undefined {
+    const ws = this.workspace(workspaceID)
+    if (!ws) return undefined
+    return this.layouts.all.find((t) => sameShape(t.layout, Zones.zoneLayout(ws)))?.id
+  }
+
+  applyTemplate(workspaceID: string | undefined, templateID: string): void {
+    const template = this.layouts.template(templateID)
+    if (template) this.editZones(workspaceID, (ws) => Zones.applyTemplate(ws, template.layout))
+  }
+
+  balanceZones(workspaceID?: string): void {
+    this.editZones(workspaceID, (ws) => (ws.zones = balancedZones(Zones.zoneLayout(ws))))
+  }
+
+  removeEmptyZones(workspaceID?: string): void {
+    this.editZones(workspaceID, (ws) => Zones.removeEmptyZones(ws))
+  }
+
+  hasEmptyZone(workspaceID?: string): boolean {
+    const ws = this.workspace(workspaceID)
+    return !!ws && Zones.hasEmptyZone(ws)
+  }
+
+  setZones(workspaceID: string, zones: unknown): void {
+    const ws = this.workspace(workspaceID)
+    if (ws && Zones.setZones(ws, zones)) {
+      this.changed()
+      this.host.layoutChanged?.()
+    }
+  }
+
+  movePaneToZone(paneID: string, zone: string): void {
+    this.editZones(this.workspaces.workspaceContaining(paneID)?.id, (ws) => Zones.movePane(ws, paneID, zone))
+  }
+
+  movePaneToNewZone(paneID: string, edge: Edge, target: string): void {
+    this.editZones(this.workspaces.workspaceContaining(paneID)?.id, (ws) => Zones.splitZone(ws, target, edge, paneID))
+  }
+
+  swapPanes(a: string, b: string): void {
+    const ws = this.workspaces.workspaceContaining(a)
+    if (!ws || !ws.panes.some((p) => p.id === b)) return
+    this.editZones(ws.id, (w) => Zones.swapPanes(w, a, b))
+  }
+
+  saveLayout(workspaceID: string | undefined, name: string): void {
+    const ws = this.workspace(workspaceID)
+    if (!ws) return
+    this.layouts.save(name, Zones.zoneLayout(ws))
+    this.host.catalogChanged()
+    this.host.layoutChanged?.()
+  }
+
+  removeLayout(id: string): void {
+    if (isBuiltInLayout(id)) return
+    this.layouts.remove(id)
+    this.host.catalogChanged()
+    this.host.layoutChanged?.()
+  }
+
+  setSidebarVisible(visible: boolean): void {
+    this.workspaces.sidebarVisible = visible
+    this.changed()
+    this.host.layoutChanged?.()
   }
 
   // MARK: Equipes

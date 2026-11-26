@@ -29,6 +29,9 @@ export const Paths = {
   get rolesFile() {
     return join(appSupport(), 'roles.json')
   },
+  get layoutsFile() {
+    return join(appSupport(), 'layouts.json')
+  },
   get teamsFile() {
     return join(appSupport(), 'teams.json')
   },
