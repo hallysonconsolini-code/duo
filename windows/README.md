@@ -2,11 +2,73 @@
 
 Electron + React + TypeScript. Porte do app Mac (`../Sources/Duo`), que não é tocado por este código.
 
+## Rodar em desenvolvimento
+Requisitos:
+- Node 22.12 ou mais novo. O pacote `electron` pede essa versão.
+- Git (no Windows, o Git for Windows).
+- Claude Code instalado e com login feito.
+
+```
+cd windows
+npm ci
+npm run dev
+```
+
+O `dev` também roda no Mac, como teste de fumaça. Lá, os dados ficam em uma pasta separada (`Duo Windows Dev`).
+
+### Problema do npm 11 e o `scripts/dev-deps.mjs`
+O npm 11, ou um npm com `ignore-scripts`, pode não rodar os scripts de instalação das dependências. Além disso, o `electron` 45 não tem script de instalação: o binário é baixado à parte. Os sintomas são:
+- falta o binário do Electron depois do `npm ci`;
+- no macOS e no Linux, o `spawn-helper` do `node-pty` fica sem permissão de execução e os painéis não abrem.
+
+O `scripts/dev-deps.mjs` roda sozinho antes do `npm run dev` (`predev`). Ele baixa o Electron, se faltar, e fora do Windows torna o `spawn-helper` executável. Ele não roda antes de `build` nem de `dist`. Para rodar à mão:
+
+```
+node scripts/dev-deps.mjs
+```
+
+Se quiser abrir o app compilado sem passar pelo `dev` e o Electron não estiver baixado, use `node node_modules/electron/install.js`.
+
 ## Scripts
-- `npm run dev`: abre o app em desenvolvimento (também funciona no Mac, como fumaça).
+- `npm run dev`: abre o app em desenvolvimento.
 - `npm run typecheck`: TypeScript do main/preload e do renderer.
 - `npm run build`: compila para `out/`.
-- `npm run dist`: gera o instalador NSIS x64 em `release/Duo-Setup-<versão>.exe`.
+- `npm run dist`: compila e gera o instalador.
+
+## Gerar o .exe
+```
+npm ci
+npm run typecheck
+npm run dist
+```
+
+- Saída: `release/Duo-Setup-<versão>.exe` (instalador NSIS x64). A versão vem do `package.json`.
+- O instalador permite escolher a pasta e instala só para o usuário atual.
+- O app não é assinado e usa o ícone padrão do Electron. Na primeira abertura, o SmartScreen deve avisar.
+- `--publish never`: o comando não publica nada.
+- O `npmRebuild` está desligado: o `node-pty` usa o binário pronto para `win32-x64`.
+- O caminho oficial é gerar no Windows (ou no CI). No Mac, só a versão descompactada (`electron-builder --win --x64 --dir`) foi testada.
+
+## CI (GitHub Actions)
+Arquivo: `../.github/workflows/windows.yml`.
+- Roda em `windows-latest`, com Node 20: `npm ci`, `npm run typecheck` e `npm run dist`.
+- Dispara em push na `main` e em branches `duo/*-windows*`, quando há mudança em `windows/**`.
+- Também dispara em tags `v*`. Nesse caso o GitHub ignora o filtro de pastas, então qualquer tag `v*` gera o build.
+- O instalador fica no artifact `duo-windows`, na página da execução (aba Actions). O CI não cria release.
+- **Atenção:** o CI usa Node 20, mas `electron` 45 e algumas dependências dele pedem Node 22.12 ou mais novo. Se o job falhar na instalação ou no `dist`, troque `node-version` para 22.
+
+## Atalhos no Windows
+| Atalho | Ação |
+| --- | --- |
+| `Ctrl+Shift+T` | Novo membro, na conta do painel em foco. O painel pede o papel antes de iniciar. |
+| `Ctrl+Shift+Alt+T` | Novo membro na conta seguinte. |
+| `Ctrl+Alt+S` | Mostrar ou esconder a barra lateral. |
+| `Ctrl+Enter` | Zoom no painel em foco. **Ainda não existe no código desta versão do documento.** |
+
+- `Ctrl+T` sozinho não é usado pelo Duo, porque é um atalho do próprio Claude Code.
+- O menu fica escondido; `Alt` mostra.
+- No seletor de papel dentro do painel: setas ou números escolhem, `Enter` abre e `Esc` fecha o painel.
+- Em teclados ABNT2, `AltGr` equivale a `Ctrl+Alt`. Veja o teste no checklist.
 
 ## Estrutura
 - `src/main`: processo principal.
@@ -20,13 +82,32 @@ Electron + React + TypeScript. Porte do app Mac (`../Sources/Duo`), que não é 
   - `worktrees.ts`: `.claude/worktrees/duo-pN` na branch `duo/pN` quando há 2+ membros que escrevem código.
 - `src/preload`: `window.duo` (IPC tipado em `src/shared/ipc.ts`).
 - `src/renderer`: React. `layout/PaneGrid.tsx` posiciona tudo em absoluto e numa ordem de DOM fixa (por id); arrastar, trocar de modelo e redimensionar só mudam retângulos. Um xterm.js por painel, guardado fora do React (`terminals.ts`), então mover painéis não recria o terminal.
+- `src/renderer/src/ui`: componentes próprios (porte de Controls.swift e Theme.swift). Não usamos controles nativos nas telas. `DUO_UI_GALLERY=1` abre a galeria.
+- `src/renderer/src`: telas `TeamSetup.tsx` (nova equipe), `RoleEditor.tsx`, `RolePicker.tsx` (papel dentro do painel) e `Settings.tsx`; `notices/` tem sons e avisos.
+- `resources/sounds`: sons dos avisos; vão para o pacote como `extraResources`.
 - `src/shared`: tipos, papéis, equipes e `layout.ts` (árvore de zonas e grid, porte puro de SplitLayout/GridLayout). O renderer só usa `import type` de `roles.ts`/`teams.ts`.
 
-`npm run dev` roda antes `scripts/dev-deps.mjs`: com npm que não roda scripts de instalação, baixa o Electron e torna executável o spawn-helper do node-pty.
+## Variáveis de depuração
+**Atenção:** só `DUO_DEV_INPUT` e `DUO_DEV_CDP` são bloqueadas no app empacotado. As outras três ainda funcionam no app instalado. Trate todas como ferramentas de desenvolvimento.
 
-## Variáveis de desenvolvimento
-- `DUO_DATA_DIR`: pasta de dados. Fora do Windows o padrão é `Duo Windows Dev`, para não misturar com o app Mac.
-- `DUO_CLAUDE`: caminho absoluto do executável do Claude Code (Windows).
-- `DUO_SNAPSHOT=/caminho.png` e `DUO_SNAPSHOT_DELAY=6`: salva um PNG da janela.
-- `DUO_DEV_CDP=<porta>`: abre o DevTools Protocol em 127.0.0.1 para testes (chamar `window.duo.*`). Só fora do app empacotado.
-- `DUO_DEV_INPUT=1`: libera `POST /dev/input` na ponte, que digita bytes crus num painel. Só fora do app empacotado.
+| Variável | O que faz | No app empacotado |
+| --- | --- | --- |
+| `DUO_DATA_DIR=<pasta>` | Troca a pasta de dados. Use uma pasta temporária nos testes. O padrão é `%APPDATA%\Duo` (fora do Windows, `Duo Windows Dev`). | Funciona |
+| `DUO_SNAPSHOT=<arquivo.png>` | Salva um PNG só da janela do Duo. `DUO_SNAPSHOT_DELAY` define a espera em segundos (padrão 6). | Funciona |
+| `DUO_UI_GALLERY=1` | Abre a galeria de componentes no lugar do app. | Funciona |
+| `DUO_DEV_INPUT=1` | Libera `POST /dev/input` na ponte, que digita bytes crus em um painel. | Ignorada |
+| `DUO_DEV_CDP=<porta>` | Abre o DevTools Protocol em `127.0.0.1`, para testes automatizados. | Ignorada |
+
+Há ainda a `DUO_CLAUDE=<caminho absoluto>`, que não é de depuração: no Windows, indica qual executável do Claude Code usar.
+
+Exemplo no PowerShell:
+
+```
+$env:DUO_DATA_DIR = "$env:TEMP\duo-teste"
+npm run dev
+```
+
+Ao usar `DUO_DEV_CDP`, escolha uma porta livre e confira se a janela encontrada é a da sua cópia do repositório antes de rodar qualquer script. Outra instância pode estar usando a porta.
+
+## Testes no Windows
+Veja [TESTE-WINDOWS.md](TESTE-WINDOWS.md).
