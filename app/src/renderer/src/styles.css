@@ -136,13 +136,3 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; }
 .add-pane-menu button { text-align: left; padding: 6px 8px; border-radius: 5px; color: var(--soft); }
 .add-pane-menu button:hover { background: #1a1a1d; color: var(--text); }
 .add-pane-sep { height: 1px; background: #1f1f23; margin: 4px 2px; }
-.tab-host { font-size: 10px; padding: 1px 6px; border-radius: 4px; color: var(--sky);
-  border: 1px solid color-mix(in srgb, var(--sky) 45%, transparent); }
-.tab-host-off { color: var(--dim); border-color: var(--border); text-decoration: line-through; }
-.remote-screen h3 { margin: 14px 0 0; font-size: 13px; color: var(--soft); }
-.remote-screen .fp { font-size: 11px; word-break: break-all; }
-.pair-code { font-family: var(--duo-font-mono); font-size: 22px; letter-spacing: 4px; color: var(--text); }
-.remote-browser { border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
-.remote-dirs { display: flex; flex-direction: column; max-height: 280px; overflow: auto; }
-.remote-dirs button { text-align: left; padding: 4px 6px; border-radius: 4px; color: var(--soft); font-family: var(--duo-font-mono); font-size: 11px; }
-.remote-dirs button:hover { background: #1a1a1d; color: var(--text); }
