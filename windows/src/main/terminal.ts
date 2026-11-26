@@ -289,10 +289,21 @@ export class TerminalSession extends EventEmitter {
       const obj = parseLine(lines[i])
       const model = obj?.type === 'assistant' ? obj.message?.model : undefined
       if (typeof model === 'string' && model.startsWith('claude')) {
-        this.actualModel = model
+        if (this.actualModel !== model) {
+          this.actualModel = model
+          this.emit('change')
+        }
         return
       }
     }
+  }
+
+  /** true quando o Claude Code está rodando outro modelo que não o pedido (ex.: conta sem Opus). */
+  get modelMismatch(): boolean {
+    const requested = this.requestedModel?.toLowerCase()
+    const actual = this.actualModel?.toLowerCase()
+    if (!requested || !actual || !['opus', 'sonnet', 'haiku', 'fable'].includes(requested)) return false
+    return !actual.includes(requested)
   }
 
   /** Reinicia o Claude Code. Com `resume`, continua a mesma conversa. */

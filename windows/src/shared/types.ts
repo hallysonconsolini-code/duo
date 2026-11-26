@@ -1,3 +1,6 @@
+import type { Role, RoleID } from './roles'
+import type { TeamSlot, TeamTemplate } from './teams'
+
 // Modelo de dados do Duo, compatível com o JSON do app Mac (Models.swift / Workspace.swift).
 // Os ids são UUIDs em texto, em maiúsculas como no Swift.
 
@@ -66,12 +69,23 @@ export interface Workspace {
 export interface PaneRuntime {
   status: PaneStatus
   title: string
-  actualModel?: string
+  /** Modelo pedido (alias em --model). */
   requestedModel?: string
+  /** Id do modelo da última resposta, lido do transcript (ex.: claude-sonnet-5-5). */
+  actualModel?: string
+  /** true quando a conta está rodando outro modelo que não o pedido. */
+  modelMismatch: boolean
+  /** "pediu opus · rodando sonnet 5.5", só quando modelMismatch. */
+  modelWarning?: string
+}
+
+/** Conta com a pasta de login resolvida (CLAUDE_CONFIG_DIR, ou ~/.claude). */
+export interface AccountInfo extends Account {
+  configDir: string
 }
 
 export interface AppState {
-  accounts: Account[]
+  accounts: AccountInfo[]
   workspaces: Workspace[]
   selectedID?: string
   runtime: Record<string, PaneRuntime>
@@ -87,4 +101,56 @@ export function nextPaneName(ws: Workspace): string {
 
 export function zoneIDs(node: SplitNode): string[] {
   return 'zone' in node ? [node.zone] : node.children.flatMap(zoneIDs)
+}
+
+/** claude-sonnet-5-5 → "sonnet 5.5" (TerminalModelChip.family do Mac). */
+export function modelFamily(id: string): string {
+  const parts = id.split('-').slice(1)
+  const name = parts[0]
+  if (!name) return id
+  const version: string[] = []
+  for (const p of parts.slice(1)) {
+    if (!/^\d{1,2}$/.test(p)) break
+    version.push(p)
+  }
+  return version.length ? `${name} ${version.join('.')}` : name
+}
+
+/** Papel como a interface precisa: com as marcas do store. */
+export interface RoleInfo extends Role {
+  builtIn: boolean
+  /** Papel do Duo com edição salva (mostra "Restaurar padrão"). */
+  edited: boolean
+}
+
+/** Papéis, equipes e última conta por papel. Muda pouco: vai num evento separado do estado. */
+export interface Catalog {
+  /** Papéis para escolher, na ordem (os 5 do Duo, depois os customizados não arquivados). */
+  roles: RoleInfo[]
+  /** Papéis arquivados ainda usados por algum painel (para mostrar nome e cor). */
+  archivedInUse: RoleInfo[]
+  /** Equipes prontas e salvas. */
+  teams: TeamTemplate[]
+  /** Última conta escolhida para cada papel. */
+  lastAccounts: Record<RoleID, string>
+}
+
+/**
+ * Abrir uma equipe numa pasta. Se a pasta (ou `workspaceID`) já for um workspace aberto,
+ * a equipe entra nele. `slots` vazio = um painel só, sem papel, na conta `singleAccountID`.
+ */
+export interface OpenTeamRequest {
+  directory: string
+  workspaceID?: string
+  slots: TeamSlot[]
+  singleAccountID?: string
+}
+
+/** Novo membro com a equipe rodando (⌘T / ⌘⇧T no Mac): o painel pede o papel antes de iniciar. */
+export interface NewMemberRequest {
+  workspaceID: string
+  /** Painel em foco: a conta sai dele. */
+  focusedPaneID?: string
+  /** true = a conta seguinte à do painel em foco (⌘⇧T). */
+  otherAccount?: boolean
 }

@@ -1,19 +1,45 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { type AppState, type PaneRuntime, type PaneSpec, type Workspace, statusLabel, zoneIDs } from '@shared/types'
+import { type AppState, type Catalog, type PaneRuntime, type PaneSpec, type Workspace, statusLabel, zoneIDs } from '@shared/types'
+import { RolePicker, TeamSetup } from './TeamSetup'
 import { fitTerminal, focusTerminal, pruneTerminals, terminalFor } from './terminals'
 import { UiGallery } from './ui/UiGallery'
 
 const empty: AppState = { accounts: [], workspaces: [], runtime: {}, ready: false }
+const emptyCatalog: Catalog = { roles: [], archivedInUse: [], teams: [], lastAccounts: {} }
+
+/** Tela de equipe aberta: `workspaceID` = adicionar ao workspace; sem ele = nova equipe. */
+type Setup = { workspaceID?: string } | undefined
 
 export function App() {
   const [state, setState] = useState<AppState>(empty)
+  const [catalog, setCatalog] = useState<Catalog>(emptyCatalog)
   const [focused, setFocused] = useState<string>()
+  const [setup, setSetup] = useState<Setup>()
 
   useEffect(() => {
-    const off = window.duo.onState(setState)
+    const offState = window.duo.onState(setState)
+    const offCatalog = window.duo.onCatalog(setCatalog)
     void window.duo.getState().then(setState)
-    return off
+    void window.duo.getCatalog().then(setCatalog)
+    return () => {
+      offState()
+      offCatalog()
+    }
   }, [])
+
+  // Novo membro: Ctrl+Shift+T (conta do painel em foco) e Ctrl+Shift+Alt+T (outra conta).
+  // Provisório: Ctrl+T sozinho é atalho do próprio Claude Code (lista de tarefas).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = window.duo.platform === 'darwin' ? e.metaKey : e.ctrlKey
+      if (!mod || !e.shiftKey || e.code !== 'KeyT' || !state.selectedID) return
+      e.preventDefault()
+      e.stopPropagation()
+      void window.duo.newMember({ workspaceID: state.selectedID, focusedPaneID: focused, otherAccount: e.altKey })
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [state.selectedID, focused])
 
   useEffect(() => {
     const alive = new Set(state.workspaces.flatMap((w) => w.panes.map((p) => p.id)))
@@ -47,28 +73,45 @@ export function App() {
             </button>
           </div>
         ))}
-        <button className="tab-add" title="Abrir pasta de projeto" onClick={() => void window.duo.openWorkspace()}>
+        <button className="tab-add" title="Nova equipe" onClick={() => setSetup({})}>
           +
         </button>
         <div className="spacer" />
         {selected && (
-          <button className="ghost" onClick={() => void window.duo.addPane(selected.id)}>
-            + Painel
-          </button>
+          <>
+            <button className="ghost" onClick={() => setSetup({ workspaceID: selected.id })}>
+              + Equipe aqui
+            </button>
+            <button
+              className="ghost"
+              onClick={() => void window.duo.newMember({ workspaceID: selected.id, focusedPaneID: focused })}
+            >
+              + Membro
+            </button>
+            <button
+              className="ghost"
+              onClick={() => void window.duo.newMember({ workspaceID: selected.id, focusedPaneID: focused, otherAccount: true })}
+            >
+              + Membro (outra conta)
+            </button>
+          </>
         )}
       </header>
       <main className="content">
         {!state.ready && <div className="empty">Iniciando…</div>}
-        {state.ready && !selected && (
+        {state.ready && setup && (
+          <TeamSetup state={state} catalog={catalog} workspaceID={setup.workspaceID} onClose={() => setSetup(undefined)} />
+        )}
+        {state.ready && !setup && !selected && (
           <div className="empty">
             <p>Nenhum workspace aberto.</p>
-            <button className="primary" onClick={() => void window.duo.openWorkspace()}>
-              Abrir pasta de projeto
+            <button className="primary" onClick={() => setSetup({})}>
+              Nova equipe
             </button>
           </div>
         )}
-        {state.ready && selected && (
-          <WorkspaceView ws={selected} state={state} focused={focused} onFocus={setFocused} />
+        {state.ready && !setup && selected && (
+          <WorkspaceView ws={selected} state={state} catalog={catalog} focused={focused} onFocus={setFocused} />
         )}
       </main>
     </div>
@@ -79,7 +122,7 @@ export function App() {
  * Painéis do workspace. A Fase 1 tem uma zona só (grid automático); cada zona do modelo
  * já é renderizada como uma área própria para as zonas de encaixe entrarem depois.
  */
-function WorkspaceView(props: { ws: Workspace; state: AppState; focused?: string; onFocus(id: string): void }) {
+function WorkspaceView(props: { ws: Workspace; state: AppState; catalog: Catalog; focused?: string; onFocus(id: string): void }) {
   const { ws } = props
   const zones = useMemo(() => zoneIDs(ws.zones ?? { zone: ws.id }), [ws.zones, ws.id])
   return (
@@ -91,7 +134,7 @@ function WorkspaceView(props: { ws: Workspace; state: AppState; focused?: string
   )
 }
 
-function ZoneGrid(props: { panes: PaneSpec[]; state: AppState; focused?: string; onFocus(id: string): void }) {
+function ZoneGrid(props: { panes: PaneSpec[]; state: AppState; catalog: Catalog; focused?: string; onFocus(id: string): void }) {
   const n = props.panes.length
   const cols = Math.max(1, Math.ceil(Math.sqrt(n)))
   const rows = Math.max(1, Math.ceil(n / cols))
@@ -102,6 +145,7 @@ function ZoneGrid(props: { panes: PaneSpec[]; state: AppState; focused?: string;
           key={pane.id}
           pane={pane}
           runtime={props.state.runtime[pane.id]}
+          catalog={props.catalog}
           accountName={props.state.accounts.find((a) => a.id === pane.accountID)?.name ?? '?'}
           accountColor={props.state.accounts.find((a) => a.id === pane.accountID)?.colorHex ?? '#B6B7C0'}
           focused={props.focused === pane.id}
@@ -115,6 +159,7 @@ function ZoneGrid(props: { panes: PaneSpec[]; state: AppState; focused?: string;
 function PaneView(props: {
   pane: PaneSpec
   runtime?: PaneRuntime
+  catalog: Catalog
   accountName: string
   accountColor: string
   focused: boolean
@@ -125,7 +170,7 @@ function PaneView(props: {
 
   useEffect(() => {
     const el = slot.current
-    if (!el || pane.kind !== 'claude') return
+    if (!el || pane.kind !== 'claude' || pane.awaitingRole) return
     const entry = terminalFor(pane.id)
     el.appendChild(entry.host)
     const observer = new ResizeObserver(() => fitTerminal(pane.id))
@@ -135,34 +180,39 @@ function PaneView(props: {
       observer.disconnect()
       if (entry.host.parentElement === el) el.removeChild(entry.host)
     }
-  }, [pane.id, pane.kind])
+  }, [pane.id, pane.kind, pane.awaitingRole])
 
   useEffect(() => {
     if (props.focused) focusTerminal(pane.id)
   }, [props.focused, pane.id])
 
   const status = runtime?.status ?? 'starting'
-  const mismatch =
-    runtime?.requestedModel &&
-    runtime.actualModel &&
-    ['opus', 'sonnet', 'haiku', 'fable'].includes(runtime.requestedModel.toLowerCase()) &&
-    !runtime.actualModel.toLowerCase().includes(runtime.requestedModel.toLowerCase())
+  const role = pane.role
+    ? [...props.catalog.roles, ...props.catalog.archivedInUse].find((r) => r.id === pane.role)
+    : undefined
 
   return (
     <section className={`pane ${props.focused ? 'pane-on' : ''}`} onMouseDown={props.onFocus}>
       <div className="pane-bar">
         <span className={`dot dot-${status}`} title={statusLabel[status]} />
         <strong>{pane.name}</strong>
-        <span className="soft">{statusLabel[status]}</span>
+        {role && (
+          <span className="role" style={{ color: role.colorHex }}>
+            {role.short}
+          </span>
+        )}
+        <span className="soft">{pane.awaitingRole ? 'escolhendo papel' : statusLabel[status]}</span>
         <span className="account" style={{ color: props.accountColor }}>
           {props.accountName}
         </span>
-        {pane.model && <span className="soft">{pane.model}</span>}
-        {mismatch && (
-          <span className="warn">
-            pediu {runtime!.requestedModel} · rodando {runtime!.actualModel}
+        {runtime?.modelWarning ? (
+          <span className="warn" title="A conta não está usando o modelo pedido (sem acesso ou limite esgotado).">
+            {runtime.modelWarning}
           </span>
+        ) : (
+          pane.model && <span className="soft">{pane.model}</span>
         )}
+        {pane.branch && <span className="soft">{pane.branch}</span>}
         <span className="title">{runtime?.title}</span>
         <button className="icon" title="Reiniciar (continua a conversa)" onClick={() => void window.duo.restartPane(pane.id, true)}>
           ↻
@@ -171,7 +221,9 @@ function PaneView(props: {
           ×
         </button>
       </div>
-      {pane.kind === 'claude' ? (
+      {pane.awaitingRole ? (
+        <RolePicker paneID={pane.id} catalog={props.catalog} />
+      ) : pane.kind === 'claude' ? (
         <div className="pane-body" ref={slot} />
       ) : (
         <div className="pane-body empty">claude.ai ainda não existe no Windows.</div>

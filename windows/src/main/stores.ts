@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { Paths } from './paths'
-import { type Account, type PaneSpec, type Workspace, accountPalette, zoneIDs } from '@shared/types'
+import type { AccountPatch } from '@shared/ipc'
+import { type Account, type AccountInfo, type PaneSpec, type Workspace, accountPalette, zoneIDs } from '@shared/types'
 
 export const newID = (): string => randomUUID().toUpperCase()
 
@@ -30,6 +31,11 @@ export function claudeConfigDir(account: Account): string | undefined {
   return account.usesDefaultClaudeConfig ? undefined : join(Paths.accounts, account.id, 'claude')
 }
 
+/** Pasta de login efetiva da conta (a Conta 1 usa ~/.claude, ou %USERPROFILE%\\.claude). */
+export function effectiveConfigDir(account: Account): string {
+  return claudeConfigDir(account) ?? Paths.defaultClaudeConfig
+}
+
 export class AccountStore {
   accounts: Account[]
 
@@ -48,6 +54,44 @@ export class AccountStore {
 
   account(id: string): Account | undefined {
     return this.accounts.find((a) => a.id === id)
+  }
+
+  get infos(): AccountInfo[] {
+    return this.accounts.map((a) => ({ ...a, configDir: effectiveConfigDir(a) }))
+  }
+
+  /** Conta nova com login próprio (diretório isolado). */
+  create(): Account {
+    const n = this.accounts.length
+    const account: Account = {
+      id: newID(),
+      name: `Conta ${n + 1}`,
+      colorHex: accountPalette[n % accountPalette.length],
+      usesDefaultClaudeConfig: false,
+      webStoreID: newID(),
+    }
+    this.accounts = [...this.accounts, account]
+    this.save()
+    return account
+  }
+
+  update(id: string, patch: AccountPatch): void {
+    const i = this.accounts.findIndex((a) => a.id === id)
+    if (i < 0) return
+    const next = { ...this.accounts[i] }
+    if (typeof patch.name === 'string' && patch.name.trim()) next.name = patch.name.trim()
+    if (typeof patch.colorHex === 'string' && /^#[0-9a-f]{6}$/i.test(patch.colorHex)) next.colorHex = patch.colorHex
+    if (typeof patch.usesDefaultClaudeConfig === 'boolean') next.usesDefaultClaudeConfig = patch.usesDefaultClaudeConfig
+    const list = [...this.accounts]
+    list[i] = next
+    this.accounts = list
+    this.save()
+  }
+
+  /** Tira a conta da lista. O login continua em disco até alguém apagar a pasta. */
+  remove(id: string): void {
+    this.accounts = this.accounts.filter((a) => a.id !== id)
+    this.save()
   }
 
   save(): void {
