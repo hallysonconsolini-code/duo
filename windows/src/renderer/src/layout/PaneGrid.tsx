@@ -61,6 +61,8 @@ export interface PaneDragHandlers {
 
 export function PaneGrid(props: {
   ws: Workspace
+  /** Painel em zoom: ocupa a área toda; os outros ficam montados, escondidos. */
+  zoomed?: string
   renderPane(pane: PaneSpec, drag: PaneDragHandlers): ReactNode
 }) {
   const { ws } = props
@@ -98,7 +100,9 @@ export function PaneGrid(props: {
     const grid = gridFor(inZone.length)
     inZone.forEach((p, i) => frames.set(p.id, gridFrame(grid, grid.items[i], rect)))
   }
-  const emptyZones = zoneIDs(zones).filter((z) => panesIn(z).length === 0)
+  const zoomed = props.zoomed && ws.panes.some((p) => p.id === props.zoomed) ? props.zoomed : undefined
+  if (zoomed) frames.set(zoomed, full)
+  const emptyZones = zoomed ? [] : zoneIDs(zones).filter((z) => panesIn(z).length === 0)
   const zoneMin = (zone: string) => zoneMinSize(panesIn(zone).length)
 
   // Refs para os handlers de janela lerem a geometria atual.
@@ -217,16 +221,20 @@ export function PaneGrid(props: {
         })}
       {ordered.map((pane) => {
         const r = frames.get(pane.id)
+        const hidden = !r || (zoomed !== undefined && zoomed !== pane.id)
         return (
-          <div key={pane.id} className="pane-slot" style={r ? style(r) : { display: 'none' }}>
+          <div key={pane.id} className={`pane-slot${hidden ? ' pane-slot-hidden' : ''}`} style={r ? style(r) : undefined}>
             {props.renderPane(pane, {
-              onBarPointerDown: (e) => startPaneDrag(pane.id, e),
+              onBarPointerDown: (e) => {
+                if (!zoomed) startPaneDrag(pane.id, e)
+              },
               moving: move?.pane === pane.id,
             })}
           </div>
         )
       })}
       {size.width > 0 &&
+        !zoomed &&
         dividersOf(zones, full).map((d) => (
           <div
             key={d.id}

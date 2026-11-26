@@ -54,8 +54,14 @@ Arquivo: `../.github/workflows/windows.yml`.
 - Roda em `windows-latest`, com Node 20: `npm ci`, `npm run typecheck` e `npm run dist`.
 - Dispara em push na `main` e em branches `duo/*-windows*`, quando há mudança em `windows/**`.
 - Também dispara em tags `v*`. Nesse caso o GitHub ignora o filtro de pastas, então qualquer tag `v*` gera o build.
-- O instalador fica no artifact `duo-windows`, na página da execução (aba Actions). O CI não cria release.
-- **Atenção:** o CI usa Node 20, mas `electron` 45 e algumas dependências dele pedem Node 22.12 ou mais novo. Se o job falhar na instalação ou no `dist`, troque `node-version` para 22.
+- O instalador fica no artifact `duo-windows`, na página da execução (aba Actions).
+- O CI usa Node 22 (o `electron` 45 pede 22.12 ou mais novo).
+- Em tag `v*`, a versão do app segue a tag, e o CI anexa o `.exe`, o `.blockmap` e o `latest.yml` à release dessa tag, criada pelo `scripts/release.sh` do Mac. Ele espera a release existir por até 10 minutos e não cria release nem tag.
+
+## Atualização automática
+- O app instalado procura versão nova 3s depois de abrir e em Ajuda > Procurar atualizações… (electron-updater, GitHub Releases de `hallysonconsolini-code/duo`).
+- Com versão nova, aparece "↑ x.y.z disponível" na barra de título; clicar pergunta, baixa, fecha os painéis (eles retomam a conversa) e reinstala.
+- O updater do Mac só pega o asset `.dmg` da release, então o `.exe` e o `latest.yml` não o atrapalham. Release só do Mac (sem `latest.yml`) conta como "sem atualização" no Windows.
 
 ## Atalhos no Windows
 | Atalho | Ação |
@@ -63,9 +69,13 @@ Arquivo: `../.github/workflows/windows.yml`.
 | `Ctrl+Shift+T` | Novo membro, na conta do painel em foco. O painel pede o papel antes de iniciar. |
 | `Ctrl+Shift+Alt+T` | Novo membro na conta seguinte. |
 | `Ctrl+Alt+S` | Mostrar ou esconder a barra lateral. |
-| `Ctrl+Enter` | Zoom no painel em foco. **Ainda não existe no código desta versão do documento.** |
+| `Ctrl+Enter` | Zoom no painel em foco (de novo, desfaz). Também no botão ⤢ da barra do painel. |
+| `Ctrl+C` | Com texto selecionado, copia. Sem seleção, manda a interrupção ao Claude Code. |
+| `Ctrl+V` | Cola texto. Com só imagem na área de transferência, o Claude Code lê a imagem. |
 
 - `Ctrl+T` sozinho não é usado pelo Duo, porque é um atalho do próprio Claude Code.
+- Selecionar com o mouse não copia; só `Ctrl+C` copia (inclusive o que o Claude Code seleciona com o mouse).
+- Soltar arquivos num painel digita os caminhos no prompt, com aspas quando precisa, sem Enter.
 - O menu fica escondido; `Alt` mostra.
 - No seletor de papel dentro do painel: setas ou números escolhem, `Enter` abre e `Esc` fecha o painel.
 - Em teclados ABNT2, `AltGr` equivale a `Ctrl+Alt`. Veja o teste no checklist.
@@ -77,6 +87,8 @@ Arquivo: `../.github/workflows/windows.yml`.
   - `terminal.ts`: um Claude Code por painel em node-pty (ConPTY no Windows), espelhado num xterm headless para o `read_pane`.
   - `claudeCommand.ts`: acha o `claude` no PATH (`claude.exe`, shim `claude.cmd` do npm rodado como `node cli.js`, senão `cmd.exe /c`).
   - `stores.ts`, `paths.ts`: contas e workspaces em `%APPDATA%\Duo` (JSON igual ao do Mac).
+  - `web.ts`: painel do claude.ai (`<webview>` com partição `persist:duo-web-<conta>`, cookies separados por conta; links externos no navegador).
+  - `updater.ts`: atualização automática.
   - `roleStore.ts`, `teamStore.ts`: papéis (roles.json), equipes (teams.json) e última conta por papel (team-accounts.json).
   - `zones.ts`, `layoutStore.ts`: operações de zona do workspace e modelos salvos (layouts.json).
   - `worktrees.ts`: `.claude/worktrees/duo-pN` na branch `duo/pN` quando há 2+ membros que escrevem código.

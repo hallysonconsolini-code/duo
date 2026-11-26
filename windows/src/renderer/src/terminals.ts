@@ -12,6 +12,82 @@ interface Entry {
   host: HTMLDivElement
   /** Saída que chegou antes do snapshot do main (já está nele). */
   pending: string[] | null
+  /** Texto que o Claude Code selecionou com o mouse (OSC 52), à espera de um Ctrl+C. */
+  held?: string
+  mouseDown: boolean
+  lastMouseUp: number
+}
+
+const isMac = () => window.duo.platform === 'darwin'
+
+/** Base64 (UTF-8) do OSC 52. */
+function decodeBase64(data: string): string | undefined {
+  try {
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+    return new TextDecoder().decode(bytes)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Copiar só com Ctrl+C (ClipboardGuard + InputSelection do Mac).
+ * - Selecionar com o mouse não copia. Com o mouse tracking ligado, quem seleciona é o Claude
+ *   Code, que manda o texto por OSC 52 ao soltar o botão: logo depois de um gesto de mouse,
+ *   o texto fica guardado para o Ctrl+C; fora disso (o /copy do Claude Code) vai direto para
+ *   a área de transferência, como pedido explícito.
+ * - Ctrl+C copia a seleção do xterm ou a guardada; sem seleção, manda a interrupção (^C).
+ * - Ctrl+V cola texto; com só imagem na área de transferência, deixa o ^V passar para o
+ *   Claude Code ler a imagem.
+ * No Mac, Cmd+C/Cmd+V já vêm do menu Editar.
+ */
+function guardClipboard(paneID: string, entry: Entry): void {
+  const { term } = entry
+  term.parser.registerOscHandler(52, (data) => {
+    const payload = data.slice(data.indexOf(';') + 1)
+    if (payload === '?') return true
+    const text = decodeBase64(payload)
+    if (text === undefined) return true
+    const gesture = entry.mouseDown || Date.now() - entry.lastMouseUp < 1500
+    if (gesture) entry.held = text
+    else void window.duo.clipboardWriteText(text)
+    return true
+  })
+  entry.host.addEventListener('mousedown', () => {
+    // Clicar desfaz a seleção do Claude Code; uma nova chega pelo próximo OSC 52.
+    entry.held = undefined
+    entry.mouseDown = true
+  }, true)
+  window.addEventListener('mouseup', () => {
+    if (!entry.mouseDown) return
+    entry.mouseDown = false
+    entry.lastMouseUp = Date.now()
+  }, true)
+  term.attachCustomKeyEventHandler((e) => {
+    if (isMac() || e.type !== 'keydown' || !e.ctrlKey || e.altKey || e.metaKey) return true
+    const key = e.key.toLowerCase()
+    if (key === 'c' && !e.shiftKey) {
+      const text = term.getSelection() || entry.held
+      if (!text) return true // sem seleção: ^C vai para o Claude Code
+      void window.duo.clipboardWriteText(text)
+      term.clearSelection()
+      entry.held = undefined
+      e.preventDefault()
+      return false
+    }
+    if (key === 'v' && !e.shiftKey) {
+      e.preventDefault()
+      void (async () => {
+        if (await window.duo.clipboardHasOnlyImage()) window.duo.ptyInput(paneID, '\x16')
+        else {
+          const text = await window.duo.clipboardReadText()
+          if (text) term.paste(text)
+        }
+      })()
+      return false
+    }
+    return true
+  })
 }
 
 const entries = new Map<string, Entry>()
@@ -44,8 +120,9 @@ export function terminalFor(paneID: string): Entry {
   // O Claude Code manda BEL ao terminar; o Duo vai ter o próprio som.
   term.onData((data) => window.duo.ptyInput(paneID, data))
   term.onResize(({ cols, rows }) => window.duo.ptyResize(paneID, cols, rows))
-  entry = { term, fit, host, pending: [] }
+  entry = { term, fit, host, pending: [], mouseDown: false, lastMouseUp: 0 }
   entries.set(paneID, entry)
+  guardClipboard(paneID, entry)
   const created = entry
   // O processo pode estar rodando há tempo (janela recarregada): começa da tela atual.
   void window.duo.ptySnapshot(paneID).then((snapshot) => {

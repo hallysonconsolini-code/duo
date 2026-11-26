@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { Paths } from './paths'
 import { syncZones } from './zones'
 import type { AccountPatch } from '@shared/ipc'
-import { type Account, type AccountInfo, type PaneSpec, type Workspace, accountPalette } from '@shared/types'
+import { type Account, type AccountInfo, DEFAULT_NOTICE_PREFS, type NoticePrefs, type PaneSpec, type Workspace, accountPalette } from '@shared/types'
 
 export const newID = (): string => randomUUID().toUpperCase()
 
@@ -105,6 +105,8 @@ export class WorkspaceStore {
   selectedID?: string
   /** Barra lateral visível; lembrada entre aberturas. */
   sidebarVisible = true
+  /** Preferências dos avisos (Ajustes > Avisos). */
+  noticePrefs: NoticePrefs = { ...DEFAULT_NOTICE_PREFS }
   private saveTimer?: NodeJS.Timeout
 
   constructor() {
@@ -115,8 +117,11 @@ export class WorkspaceStore {
       syncZones(ws)
       return ws
     })
-    const prefs = readJSON<{ selectedWorkspace?: string; sidebarVisible?: boolean }>(Paths.prefsFile)
+    const prefs = readJSON<{ selectedWorkspace?: string; sidebarVisible?: boolean; notices?: Partial<NoticePrefs> }>(
+      Paths.prefsFile,
+    )
     this.sidebarVisible = prefs?.sidebarVisible ?? true
+    this.noticePrefs = sanitizeNoticePrefs({ ...DEFAULT_NOTICE_PREFS, ...prefs?.notices })
     this.selectedID = this.workspaces.find((w) => w.id === prefs?.selectedWorkspace)?.id ?? this.workspaces[0]?.id
   }
 
@@ -146,10 +151,29 @@ export class WorkspaceStore {
     if (this.saveTimer) clearTimeout(this.saveTimer)
     this.saveTimer = undefined
     writeJSON(Paths.workspacesFile, this.workspaces)
-    writeJSON(Paths.prefsFile, { selectedWorkspace: this.selectedID, sidebarVisible: this.sidebarVisible })
+    writeJSON(Paths.prefsFile, {
+      selectedWorkspace: this.selectedID,
+      sidebarVisible: this.sidebarVisible,
+      notices: this.noticePrefs,
+    })
   }
 }
 
 export function transcriptExists(pane: PaneSpec): boolean {
   return !!pane.claudeTranscriptPath && existsSync(pane.claudeTranscriptPath)
+}
+
+/** Tipos certos e volume entre 0 e 1; o que vier errado volta ao padrão. */
+export function sanitizeNoticePrefs(raw: Partial<NoticePrefs>): NoticePrefs {
+  const d = DEFAULT_NOTICE_PREFS
+  const flag = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback)
+  const volume = typeof raw.volume === 'number' && Number.isFinite(raw.volume) ? Math.min(1, Math.max(0, raw.volume)) : d.volume
+  return {
+    enabled: flag(raw.enabled, d.enabled),
+    background: flag(raw.background, d.background),
+    sound: flag(raw.sound, d.sound),
+    soundChoice: typeof raw.soundChoice === 'string' && raw.soundChoice ? raw.soundChoice : d.soundChoice,
+    volume,
+    soundOnlyInBackground: flag(raw.soundOnlyInBackground, d.soundOnlyInBackground),
+  }
 }

@@ -1,37 +1,31 @@
-// Preferências do som de "equipe terminou". Provisório em localStorage: ainda não há IPC para isso,
-// então o main não enxerga a escolha.
-import { DEFAULT_SOUND_ID, DEFAULT_VOLUME, TEAM_SOUNDS, type VolumeLevel, nearestVolume } from './sounds'
+// Preferências dos avisos: ficam no main (prefs.json), lidas em AppState.noticePrefs e gravadas
+// por window.duo.setNoticePrefs. Versões anteriores do Settings gravavam o som em localStorage;
+// migrateLocalSoundPrefs leva esses valores para o main uma vez e apaga as chaves.
+import { TEAM_SOUNDS } from './sounds'
 
-/** Mesmas chaves do app Mac (NoticePrefs). */
+/** Chaves antigas do localStorage (as mesmas do app Mac). */
 const SOUND_KEY = 'teamDoneSound'
 const VOLUME_KEY = 'teamDoneVolume'
 
-export interface SoundPrefs {
-  sound: string
-  volume: VolumeLevel
-}
-
-export function loadSoundPrefs(): SoundPrefs {
-  const prefs: SoundPrefs = { sound: DEFAULT_SOUND_ID, volume: DEFAULT_VOLUME }
+export async function migrateLocalSoundPrefs(): Promise<void> {
+  let sound: string | null = null
+  let volumeRaw: string | null = null
   try {
-    const sound = localStorage.getItem(SOUND_KEY)
-    if (TEAM_SOUNDS.some((s) => s.id === sound)) prefs.sound = sound!
-    const volume = Number.parseFloat(localStorage.getItem(VOLUME_KEY) ?? '')
-    if (Number.isFinite(volume)) prefs.volume = nearestVolume(volume)
-  } catch (error) {
-    console.warn('Duo: não foi possível ler as preferências de som:', error)
+    sound = localStorage.getItem(SOUND_KEY)
+    volumeRaw = localStorage.getItem(VOLUME_KEY)
+  } catch {
+    return
   }
-  return prefs
-}
-
-/** false = não deu para salvar. */
-export function saveSoundPrefs(prefs: SoundPrefs): boolean {
+  if (sound === null && volumeRaw === null) return
+  const patch: { soundChoice?: string; volume?: number } = {}
+  if (sound && TEAM_SOUNDS.some((s) => s.id === sound)) patch.soundChoice = sound
+  const volume = Number.parseFloat(volumeRaw ?? '')
+  if (Number.isFinite(volume)) patch.volume = Math.min(1, Math.max(0, volume))
+  if (Object.keys(patch).length) await window.duo.setNoticePrefs(patch)
   try {
-    localStorage.setItem(SOUND_KEY, prefs.sound)
-    localStorage.setItem(VOLUME_KEY, String(prefs.volume))
-    return true
-  } catch (error) {
-    console.warn('Duo: não foi possível salvar as preferências de som:', error)
-    return false
+    localStorage.removeItem(SOUND_KEY)
+    localStorage.removeItem(VOLUME_KEY)
+  } catch {
+    // sem localStorage: nada a limpar
   }
 }

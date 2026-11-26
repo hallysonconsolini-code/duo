@@ -14,6 +14,9 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      # Anexar o instalador à release da tag.
+      contents: write
     defaults:
       run:
         working-directory: windows
@@ -21,14 +24,34 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: windows/package-lock.json
       - run: npm ci
       - run: npm run typecheck
+      # Em tag v*, a versão do app Windows segue a tag (o electron-updater compara com o latest.yml).
+      - name: Versão da tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
       - run: npm run dist
       - uses: actions/upload-artifact@v4
         with:
           name: duo-windows
           path: windows/release/*.exe
           if-no-files-found: error
+      # Em tag v*: anexa o instalador e o latest.yml à release da tag (criada pelo release.sh do
+      # Mac). Espera a release existir por até 10 min; não cria release nem tag.
+      - name: Anexar à release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for i in $(seq 1 40); do
+            gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 && break
+            echo "Release $GITHUB_REF_NAME ainda não existe; tentando de novo em 15s ($i/40)"
+            sleep 15
+          done
+          gh release upload "$GITHUB_REF_NAME" release/*.exe release/*.exe.blockmap release/latest.yml \
+            -R "$GITHUB_REPOSITORY" --clobber

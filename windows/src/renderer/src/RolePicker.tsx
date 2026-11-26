@@ -11,7 +11,12 @@ import './screens.css'
 /** Tempo para o painel receber o estado novo e pendurar o terminal antes de focá-lo. */
 const TERMINAL_FOCUS_DELAY_MS = 150
 
-export function RolePicker(props: { paneID: string; catalog: Catalog }) {
+export function RolePicker(props: {
+  paneID: string
+  catalog: Catalog
+  /** Escolher o papel também põe o painel em foco (como no Mac). */
+  onFocus?(): void
+}) {
   const { paneID, catalog } = props
   /** null = sem papel. */
   const options: (RoleInfo | null)[] = [null, ...catalog.roles]
@@ -59,6 +64,7 @@ export function RolePicker(props: { paneID: string; catalog: Catalog }) {
     setError(undefined)
     try {
       const roleID: RoleID | null = role?.id ?? null
+      props.onFocus?.()
       await window.duo.chooseRole(paneID, roleID)
       setTimeout(() => focusTerminal(paneID), TERMINAL_FOCUS_DELAY_MS)
     } catch (e) {

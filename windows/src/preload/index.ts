@@ -1,6 +1,13 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { homedir } from 'node:os'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { type DuoAPI, IPC, type UICommand } from '@shared/ipc'
-import type { AppState, Catalog } from '@shared/types'
+import type { AppState, Catalog, NoticeEvent } from '@shared/types'
+
+function listen<A extends unknown[]>(channel: string, cb: (...args: A) => void): () => void {
+  const listener = (_e: unknown, ...args: unknown[]) => cb(...(args as A))
+  ipcRenderer.on(channel, listener)
+  return () => ipcRenderer.removeListener(channel, listener)
+}
 
 const api: DuoAPI = {
   platform: process.platform,
@@ -53,6 +60,21 @@ const api: DuoAPI = {
     ipcRenderer.on(IPC.uiCommand, listener)
     return () => ipcRenderer.removeListener(IPC.uiCommand, listener)
   },
+  onNotice: (cb) => listen<[NoticeEvent]>(IPC.notice, cb),
+  onPlaySound: (cb) => listen<[string, number]>(IPC.playSound, cb),
+  onReveal: (cb) => listen<[string]>(IPC.reveal, cb),
+  getNoticePrefs: () => ipcRenderer.invoke(IPC.getNoticePrefs),
+  openConfigDir: (account) => ipcRenderer.invoke(IPC.openConfigDir, account),
+  homeDir: homedir(),
+  setNoticePrefs: (patch) => ipcRenderer.invoke(IPC.setNoticePrefs, patch),
+  addWebPane: (ws, account) => ipcRenderer.invoke(IPC.addWebPane, ws, account),
+  clearWebData: (account) => ipcRenderer.invoke(IPC.clearWebData, account),
+  pathForFile: (file) => webUtils.getPathForFile(file),
+  clipboardReadText: () => ipcRenderer.invoke(IPC.clipboardRead),
+  clipboardWriteText: (text) => ipcRenderer.invoke(IPC.clipboardWrite, text),
+  clipboardHasOnlyImage: () => ipcRenderer.invoke(IPC.clipboardOnlyImage),
+  checkForUpdates: (interactive) => ipcRenderer.invoke(IPC.checkForUpdates, interactive),
+  installUpdate: () => ipcRenderer.invoke(IPC.installUpdate),
   openWorkspace: () => ipcRenderer.invoke(IPC.openWorkspace),
   closeWorkspace: (id) => ipcRenderer.invoke(IPC.closeWorkspace, id),
   selectWorkspace: (id) => ipcRenderer.invoke(IPC.selectWorkspace, id),
@@ -62,4 +84,5 @@ const api: DuoAPI = {
 }
 
 contextBridge.exposeInMainWorld('duo', api)
+// O main apaga DUO_UI_GALLERY no app empacotado (ver index.ts).
 contextBridge.exposeInMainWorld('duoUiGallery', process.env.DUO_UI_GALLERY === '1')

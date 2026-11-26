@@ -1,8 +1,8 @@
 // Ajustes, na área central: contas e avisos. Porte do SettingsView.swift.
 import { useEffect, useRef, useState } from 'react'
 import { type AccountInfo, type AppState, accountPalette } from '@shared/types'
-import { loadSoundPrefs, saveSoundPrefs, type SoundPrefs } from './notices/prefs'
-import { TEAM_SOUNDS, VOLUME_LABELS, VOLUME_LEVELS, previewSound } from './notices/sounds'
+import type { NoticePrefs } from '@shared/types'
+import { TEAM_SOUNDS, VOLUME_LABELS, VOLUME_LEVELS, nearestVolume, previewSound } from './notices/sounds'
 import { screenKeys } from './options'
 import {
   DuoButton, DuoField, DuoIcon, DuoMenuPicker, DuoToggle, SectionHeader, SectionLabel, SegmentedChoice,
@@ -10,6 +10,12 @@ import {
 import './screens.css'
 
 type Tab = 'contas' | 'avisos'
+
+/** Caminho com a pasta do usuário trocada por ~. */
+function tilde(path: string): string {
+  const home = window.duo.homeDir
+  return home && path.startsWith(home) ? `~${path.slice(home.length)}` : path
+}
 
 export function Settings(props: { state: AppState; onClose(): void; initialTab?: Tab }) {
   const [tab, setTab] = useState<Tab>(props.initialTab ?? 'contas')
@@ -32,7 +38,7 @@ export function Settings(props: { state: AppState; onClose(): void; initialTab?:
           <span className="screen-spacer" />
           <DuoButton onClick={props.onClose}>Fechar</DuoButton>
         </header>
-        {tab === 'contas' ? <Accounts accounts={props.state.accounts} /> : <NoticeSettings />}
+        {tab === 'contas' ? <Accounts accounts={props.state.accounts} /> : <NoticeSettings prefs={props.state.noticePrefs} />}
       </div>
     </div>
   )
@@ -186,7 +192,10 @@ function AccountEditor({ account, othersUseDefault }: { account: AccountInfo; ot
         )}
         <div className="field">
           <span className="field-title">configuração</span>
-          <span className="st-path">{account.configDir}</span>
+          <span className="st-path">{tilde(account.configDir)}</span>
+          <DuoButton kind="ghost" onClick={() => void window.duo.openConfigDir(account.id)}>
+            Abrir pasta
+          </DuoButton>
           <span className="field-hint">Para entrar ou trocar de conta, rode /login num painel desta conta.</span>
         </div>
       </section>
@@ -194,20 +203,41 @@ function AccountEditor({ account, othersUseDefault }: { account: AccountInfo; ot
   )
 }
 
-function NoticeSettings() {
-  const [prefs, setPrefs] = useState<SoundPrefs>(loadSoundPrefs)
-  const [failed, setFailed] = useState(false)
+const TEAM_RULE = 'quando o gerente encerra o turno ou, sem gerente, quando todos os painéis param'
+const SYSTEM = window.duo.platform === 'darwin' ? 'macOS' : 'Windows'
 
-  /** Salva e toca a prévia. */
-  const change = (next: SoundPrefs) => {
-    setPrefs(next)
-    setFailed(!saveSoundPrefs(next))
-    void previewSound(next.sound, next.volume)
+/** Avisos (Ajustes > Avisos do Mac). As preferências ficam no main; o estado novo chega por onState. */
+function NoticeSettings({ prefs }: { prefs: NoticePrefs }) {
+  const [failed, setFailed] = useState(false)
+  const volume = nearestVolume(prefs.volume)
+
+  const set = (patch: Partial<NoticePrefs>) => {
+    window.duo.setNoticePrefs(patch).then(
+      () => setFailed(false),
+      () => setFailed(true),
+    )
+  }
+  /** Troca de som ou volume: salva e toca a prévia. */
+  const change = (sound: string, vol: number) => {
+    set({ soundChoice: sound, volume: vol })
+    void previewSound(sound, vol)
   }
 
   return (
     <div className="st-notices">
       <section className="ts-section">
+        <DuoToggle
+          isOn={prefs.enabled}
+          onChange={(enabled) => set({ enabled })}
+          title="Avisar quando um painel terminar"
+          detail="Um aviso discreto no canto da janela a cada painel que termina. Sem som."
+        />
+        <DuoToggle
+          isOn={prefs.sound}
+          onChange={(sound) => set({ sound })}
+          title="Som quando a equipe terminar"
+          detail={`Um som baixo ${TEAM_RULE}.`}
+        />
         <SectionHeader title="Som quando a equipe terminar" subtitle="escolha o som e o volume; cada troca toca uma prévia" />
         <div className="st-sound">
           <SectionLabel text="Som" />
@@ -215,22 +245,35 @@ function NoticeSettings() {
             label="Som"
             width={180}
             options={TEAM_SOUNDS.map((s) => ({ value: s.id, label: s.label }))}
-            selection={prefs.sound}
-            onChange={(sound) => change({ ...prefs, sound })}
+            selection={prefs.soundChoice}
+            onChange={(sound) => change(sound, volume)}
           />
-          <DuoButton title="Ouvir" aria-label="Ouvir" onClick={() => void previewSound(prefs.sound, prefs.volume)}>
+          <DuoButton title="Ouvir" aria-label="Ouvir" onClick={() => void previewSound(prefs.soundChoice, volume)}>
             ▶
           </DuoButton>
           <SectionLabel text="Volume" />
           <SegmentedChoice
             ariaLabel="Volume"
             options={VOLUME_LEVELS}
-            selection={prefs.volume}
-            onChange={(volume) => change({ ...prefs, volume })}
+            selection={volume}
+            onChange={(v) => change(prefs.soundChoice, v)}
             label={(v) => VOLUME_LABELS[v]}
           />
         </div>
-        {failed && <p className="screen-error" role="alert">Não foi possível salvar a escolha do som.</p>}
+        <DuoToggle
+          isOn={prefs.soundOnlyInBackground}
+          disabled={!prefs.sound}
+          onChange={(soundOnlyInBackground) => set({ soundOnlyInBackground })}
+          title="Só tocar com o Duo em segundo plano"
+          detail="Quando desligado, toca mesmo com o Duo na frente."
+        />
+        <DuoToggle
+          isOn={prefs.background}
+          onChange={(background) => set({ background })}
+          title={`Notificação do ${SYSTEM} quando a equipe terminar`}
+          detail={`Com o Duo em segundo plano, uma notificação sem som ${TEAM_RULE}. Clicar nela volta para o painel.`}
+        />
+        {failed && <p className="screen-error" role="alert">Não foi possível salvar os avisos.</p>}
       </section>
     </div>
   )

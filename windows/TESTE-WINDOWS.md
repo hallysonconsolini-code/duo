@@ -77,7 +77,10 @@ Os itens marcados com **(só o Windows confirma)** são os maiores riscos: não 
 - [ ] No seletor de papel, setas e números escolhem, `Enter` abre e `Esc` fecha o painel.
 - [ ] **(só o Windows confirma)** `Ctrl+Alt+S` mostra e esconde a barra lateral, também com teclado ABNT2.
 - [ ] **(só o Windows confirma)** Em teclado ABNT2, os caracteres que usam `AltGr` continuam podendo ser digitados no terminal.
-- [ ] **(pendente)** `Ctrl+Enter` aplica e desfaz o zoom no painel em foco.
+- [ ] `Ctrl+Enter` aplica e desfaz o zoom no painel em foco.
+- [ ] Selecionar texto com o mouse não muda a área de transferência; `Ctrl+C` copia a seleção, e sem seleção interrompe o Claude.
+- [ ] `Ctrl+V` cola texto no painel; com uma imagem copiada (print), o Claude Code recebe a imagem.
+- [ ] **(só o Windows confirma)** Arrastar um arquivo do Explorer para um painel digita o caminho, entre aspas quando tem espaço.
 - [ ] `Alt` mostra o menu, e Painel > Layout troca o modelo de zonas.
 - [ ] Os modelos de zonas mudam o layout sem reiniciar os terminais.
 - [ ] Arrastar a barra de um painel move ou troca painéis; com `Shift`, cria uma zona.
@@ -89,18 +92,22 @@ Os itens marcados com **(só o Windows confirma)** são os maiores riscos: não 
 - [ ] **(só o Windows confirma)** Os volumes baixo, médio e alto soam diferentes.
 - [ ] A escolha do som e do volume continua depois de reabrir o Duo.
 - [ ] O terminal não faz o bipe do Windows quando o Claude termina.
-- [ ] **(pendente)** Quando um painel que não está em foco termina, o aviso aparece no canto e some em cerca de 4 segundos.
-- [ ] **(pendente)** Clicar no aviso leva ao painel.
-- [ ] **(pendente)** O som da equipe toca uma vez quando o gerente encerra o turno (sem gerente, quando todos param).
-- [ ] **(pendente)** Pedido de permissão não toca o som da equipe.
-- [ ] **(pendente)** Os quatro interruptores de aviso ligam e desligam o que descrevem.
-- [ ] **(pendente, só o Windows confirma)** Com o Duo em segundo plano, a notificação do Windows aparece com o nome "Duo", e clicar nela volta ao painel.
-- [ ] **(pendente, só o Windows confirma)** Com o Não Incomodar (Assistente de Foco) ligado, o app continua funcionando sem erro.
+- [ ] Quando um painel que não está em foco termina, o aviso aparece no canto e some em cerca de 4 segundos.
+- [ ] Clicar no aviso leva ao painel.
+- [ ] O som da equipe toca uma vez quando o gerente encerra o turno (sem gerente, quando todos param).
+- [ ] Pedido de permissão não toca o som da equipe.
+- [ ] Os quatro interruptores de aviso ligam e desligam o que descrevem.
+- [ ] **(só o Windows confirma)** Com o Duo em segundo plano, a notificação do Windows aparece com o nome "Duo", e clicar nela volta ao painel.
+- [ ] **(só o Windows confirma)** Com o Não Incomodar (Assistente de Foco) ligado, o app continua funcionando sem erro.
 
 ## Painel claude.ai
-- [ ] **(pendente, só o Windows confirma)** O painel do claude.ai abre dentro do Duo. Hoje o app mostra "claude.ai ainda não existe no Windows".
-- [ ] **(pendente, só o Windows confirma)** O login no claude.ai funciona e continua depois de reabrir o Duo.
-- [ ] **(pendente, só o Windows confirma)** Cada conta mantém um login separado no claude.ai.
+- [ ] **(só o Windows confirma)** O "+" da barra lateral abre o claude.ai de uma conta dentro do Duo; pedir de novo a mesma conta vai até o painel que já existe.
+- [ ] **(só o Windows confirma)** O login no claude.ai (inclusive com Google) funciona e continua depois de reabrir o Duo.
+- [ ] **(só o Windows confirma)** Cada conta mantém um login separado no claude.ai.
+
+## Atualização automática
+- [ ] **(só o Windows confirma)** Com uma release nova que tenha o `.exe` e o `latest.yml`, o app instalado mostra "↑ x.y.z disponível" e atualiza ao clicar; os painéis retomam as conversas.
+- [ ] Ajuda > Procurar atualizações… sem versão nova avisa que já está na mais recente.
 
 ## Desinstalação
 - [ ] Desinstalar pelo Windows remove o app.
