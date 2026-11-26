@@ -109,6 +109,86 @@ Os itens marcados com **(só o Windows confirma)** são os maiores riscos: não 
 - [ ] **(só o Windows confirma)** Com uma release nova que tenha o `.exe` e o `latest.yml`, o app instalado mostra "↑ x.y.z disponível" e atualiza ao clicar; os painéis retomam as conversas.
 - [ ] Ajuda > Procurar atualizações… sem versão nova avisa que já está na mais recente.
 
+## Duo remoto (Mac e Windows na mesma rede)
+Precisa de um Mac e um PC Windows na mesma rede, cada um com o Duo instalado. No Mac é o **Duo Next**. Faça a primeira rodada com o Windows como anfitrião e o Mac como cliente, e depois inverta. "Anfitrião" é onde o Claude Code roda; "cliente" é quem controla. Use uma pasta de teste. Detalhes do protocolo em [docs/remoto.md](docs/remoto.md).
+
+Quem for pareado controla os painéis do anfitrião, o que equivale a executar código nele. Teste só entre máquinas suas e revogue o pareamento no fim.
+
+Os itens marcados com **(falha conhecida)** já falharam no teste entre duas instâncias no mesmo Mac. Confira se foram corrigidos.
+
+### Ligar o anfitrião
+- [ ] Com o app recém-instalado, o modo anfitrião vem desligado.
+- [ ] Sem escolher uma interface, não dá para ligar.
+- [ ] A lista de interfaces mostra o IP da rede local do anfitrião (e o do Tailscale, se houver).
+- [ ] **(só o Windows confirma)** Ao ligar o anfitrião no Windows pela primeira vez, o Firewall do Windows pergunta; permitir apenas em redes privadas é suficiente para o Mac conectar.
+- [ ] No anfitrião Mac, se o macOS perguntar sobre conexões de entrada, permitir faz o Windows conectar.
+- [ ] **(só o Windows confirma)** Com a rede do Windows marcada como "Pública", anote se a conexão falha e se a mensagem no cliente ajuda a entender.
+- [ ] Uma porta já em uso mostra um erro em português, e escolher outra porta resolve.
+- [ ] Depois de fechar e abrir o Duo do anfitrião, o modo continua ligado, na mesma interface e porta.
+
+### Parear
+- [ ] No cliente, um IP errado ou a porta errada mostram um erro em português em poucos segundos.
+- [ ] A impressão digital no cliente é igual, nas quatro linhas, à da tela do anfitrião.
+- [ ] O campo do código só aparece depois de "É igual, continuar".
+- [ ] O anfitrião mostra o código de 6 dígitos com a contagem de 5 minutos.
+- [ ] Um código errado é recusado; depois de esperar alguns segundos, o certo funciona.
+- [ ] Depois de 5 erros, o código deixa de valer e é preciso gerar outro.
+- [ ] Um código com mais de 5 minutos é recusado.
+- [ ] O mesmo código não funciona duas vezes.
+- [ ] Depois de parear, o anfitrião lista o dispositivo pelo nome, como conectado.
+- [ ] Fechar e abrir os dois apps reconecta sozinho, sem código.
+
+### Nova equipe no anfitrião
+- [ ] "Onde" mostra o anfitrião conectado.
+- [ ] O navegador de pastas lista as pastas do anfitrião e permite subir até a raiz.
+- [ ] **(só o Windows confirma)** Com anfitrião Windows, os atalhos mostram as unidades (`C:`, `D:`), e caminhos com espaço e acento abrem.
+- [ ] Os papéis, equipes e contas mostrados são os do anfitrião, incluindo um papel criado só lá.
+- [ ] No remoto, não aparecem o lápis de editar papel, "Novo papel" nem "Salvar como template".
+- [ ] Abrir uma equipe de um membro (haiku, esforço baixo) cria a aba no cliente com o nome da máquina.
+- [ ] O Claude Code do anfitrião responde a um prompt curto digitado no cliente. Se ele pedir confiança na pasta, leia e decida antes de aceitar.
+- [ ] Com dois ou mais devs, os worktrees são criados no anfitrião.
+- [ ] "+ Equipe aqui" funciona em um workspace remoto.
+
+### Usar os painéis
+- [ ] "+ Membro" no cliente abre o seletor com os papéis do anfitrião; escolher um deles inicia o Claude no anfitrião.
+- [ ] `Ctrl+Shift+T` no Windows e `⇧⌘T` no Mac abrem um membro novo no workspace remoto.
+- [ ] Os atalhos de "outra conta" usam a segunda conta do anfitrião.
+- [ ] **(falha conhecida)** `Esc` no seletor de papel fecha o painel sem pedir confirmação. Hoje o cliente pergunta se quer encerrar um Claude Code que ainda não começou.
+- [ ] Acentos digitados com tecla morta no cliente chegam certos ao anfitrião, nas duas direções.
+- [ ] Colar um texto de várias linhas no cliente chega inteiro, sem enviar antes da hora.
+- [ ] Trocar o modelo de layout no cliente muda o anfitrião.
+- [ ] Arrastar um painel, trocar dois de lugar e criar uma zona com `Shift` aparecem no anfitrião.
+- [ ] Arrastar a divisória e o duplo clique para equilibrar aparecem no anfitrião.
+- [ ] Mudar o layout no anfitrião aparece no cliente.
+- [ ] Os avisos de "terminou" aparecem no cliente.
+- [ ] O menu "+" de um workspace remoto oferece só Claude Code, com as contas do anfitrião.
+
+### Duas telas de tamanhos diferentes
+- [ ] Deixe as janelas com tamanhos bem diferentes: ao digitar no cliente, o terminal assume o tamanho do cliente nas duas telas.
+- [ ] Ao digitar no anfitrião, o terminal assume o tamanho do anfitrião nas duas telas.
+- [ ] Alternar várias vezes não corta nem embaralha o texto, inclusive com a escala do Windows em 125% e 150%.
+- [ ] Redimensionar a janela que não digitou por último não muda o terminal.
+- [ ] **(falha conhecida)** Só clicar no painel, ou trazer a janela para a frente, sem digitar, não muda o tamanho. Hoje muda.
+
+### Quedas
+- [ ] Desligar o Wi-Fi do cliente mostra "reconectando"; ao religar, ele volta sozinho.
+- [ ] Depois de reconectar, a tela mostra o que o Claude escreveu durante a queda.
+- [ ] Depois de reconectar, digitar no cliente volta a ajustar o terminal ao tamanho dele.
+- [ ] Colocar o anfitrião para dormir e acordar reconecta o cliente, sem painéis duplicados.
+- [ ] Desligar e religar o modo anfitrião reconecta, e o Claude continua rodando enquanto o cliente está fora.
+- [ ] Fechar o Duo do anfitrião encerra o Claude Code dele (confira no Gerenciador de Tarefas ou no Monitor de Atividade).
+- [ ] Reabrir o anfitrião retoma as conversas, e o cliente mostra a tela retomada.
+- [ ] Derrubar o anfitrião logo depois de "Abrir equipe" mostra o erro no cliente, sem travar a tela; ao voltar, confira se a equipe foi criada inteira ou não foi criada.
+- [ ] Fechar o cliente não encerra nada no anfitrião.
+
+### Fechar, revogar e esquecer
+- [ ] Fechar um painel remoto pede confirmação no cliente; "Cancelar" mantém e "Fechar" encerra no anfitrião.
+- [ ] Fechar um workspace remoto pede confirmação com o nome da máquina.
+- [ ] O anfitrião não mostra diálogo nenhum quando o cliente fecha algo.
+- [ ] Revogar no anfitrião derruba o cliente na hora, que mostra "revogado" e não tenta voltar.
+- [ ] Depois de revogado, reabrir os apps não devolve o acesso.
+- [ ] "Esquecer" no cliente remove o anfitrião e as abas dele.
+
 ## Desinstalação
 - [ ] Desinstalar pelo Windows remove o app.
 - [ ] Anote se a pasta `%APPDATA%\Duo` continua existindo depois (ela guarda workspaces e logins das contas extras).
