@@ -43,7 +43,7 @@ npm run dist
 ```
 
 - Saída: `release/Duo-Setup-<versão>.exe` (instalador NSIS x64). A versão vem do `package.json`.
-- O instalador permite escolher a pasta e instala só para o usuário atual.
+- O instalador é assistido (`oneClick: false`, `perMachine: false`): deixa escolher a pasta. Ele pode perguntar se a instalação é só para o seu usuário ou para todos; "só para mim" é a opção prevista.
 - O app não é assinado e usa o ícone padrão do Electron. Na primeira abertura, o SmartScreen deve avisar.
 - `--publish never`: o comando não publica nada.
 - O `npmRebuild` está desligado: o `node-pty` usa o binário pronto para `win32-x64`.

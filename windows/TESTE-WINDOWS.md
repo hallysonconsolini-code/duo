@@ -9,7 +9,7 @@ Os itens marcados com **(só o Windows confirma)** são os maiores riscos: não 
 ## Instalação e primeira abertura
 - [ ] **(só o Windows confirma)** Abrir o `Duo-Setup-<versão>.exe` mostra o aviso do SmartScreen, e "Mais informações" > "Executar assim mesmo" permite continuar.
 - [ ] O antivírus do Windows não bloqueia nem apaga o instalador ou o app.
-- [ ] O instalador deixa escolher a pasta e termina sem pedir senha de administrador.
+- [ ] O instalador deixa escolher a pasta e, na opção só para o seu usuário (se ele perguntar), termina sem pedir senha de administrador.
 - [ ] **(só o Windows confirma)** O app instalado abre pela primeira vez; se o SmartScreen ou o firewall avisar de novo, anote o texto.
 - [ ] A janela abre com a barra de título, a barra lateral e "Nenhum workspace aberto".
 - [ ] Abrir o Duo uma segunda vez traz a janela existente para a frente, sem abrir outra.
