@@ -52,6 +52,8 @@ export const IPC = {
   clearWebData: 'duo:clear-web-data',
   checkForUpdates: 'duo:check-for-updates',
   installUpdate: 'duo:install-update',
+  getNoticePrefs: 'duo:get-notice-prefs',
+  openConfigDir: 'duo:open-config-dir',
   clipboardRead: 'duo:clipboard-read',
   clipboardWrite: 'duo:clipboard-write',
   clipboardOnlyImage: 'duo:clipboard-only-image',
@@ -135,8 +137,16 @@ export interface DuoAPI {
   onPlaySound(cb: (id: string, volume: number) => void): () => void
   /** Ir até um painel (clique na notificação do sistema). */
   onReveal(cb: (paneID: string) => void): () => void
-  /** Muda preferências dos avisos (as atuais vêm em AppState.noticePrefs). */
+  /** Preferências dos avisos (também vêm em AppState.noticePrefs). */
+  getNoticePrefs(): Promise<NoticePrefs>
+  /** Muda preferências dos avisos; o estado novo chega por onState. */
   setNoticePrefs(patch: Partial<NoticePrefs>): Promise<void>
+
+  // Contas
+  /** Abre a pasta de login da conta (CLAUDE_CONFIG_DIR, ou ~/.claude) no Explorer/Finder. */
+  openConfigDir(accountID: string): Promise<void>
+  /** Pasta do usuário, para abreviar caminhos com ~. */
+  homeDir: string
 
   // claude.ai
   /** Abre (ou vai até) o claude.ai da conta. Devolve o id do painel. */

@@ -3,11 +3,13 @@ import type { AppState, Catalog, NoticePrefs, PaneRuntime, PaneSpec, Workspace }
 import { DEFAULT_NOTICE_PREFS } from '@shared/types'
 import { NoticeStack, useNotices } from './notices/Toast'
 import { playSound } from './notices/sounds'
+import { migrateLocalSoundPrefs } from './notices/prefs'
 import { type WebControls, WebPane } from './panes/WebPane'
 import { dropLine, hasFiles } from './panes/fileDrop'
 import { statusLabel } from '@shared/types'
 import { type PaneDragHandlers, PaneGrid } from './layout/PaneGrid'
 import { LayoutPicker } from './layout/LayoutPicker'
+import { Settings } from './Settings'
 import { RolePicker, TeamSetup } from './TeamSetup'
 import { fitTerminal, focusTerminal, pruneTerminals, terminalFor } from './terminals'
 import { DuoIcon } from './ui'
@@ -34,6 +36,9 @@ export function App() {
   const [catalog, setCatalog] = useState<Catalog>(emptyCatalog)
   const [focused, setFocused] = useState<string>()
   const [setup, setSetup] = useState<Setup>()
+  const [settings, setSettings] = useState(false)
+  // Abrir a tela de equipe fecha os Ajustes.
+  useEffect(() => { if (setup) setSettings(false) }, [setup])
   /** Contadores de pedidos do menu do app para o botão de layout. */
   const [layoutOpen, setLayoutOpen] = useState(0)
   const [layoutNaming, setLayoutNaming] = useState(0)
@@ -42,14 +47,15 @@ export function App() {
   const notices = useNotices()
 
   // Os handlers de eventos do main leem o estado atual por aqui.
-  const live = useRef({ state, focused, setup, zoomed })
-  live.current = { state, focused, setup, zoomed }
+  const live = useRef({ state, focused, setup, settings, zoomed })
+  live.current = { state, focused, setup, settings, zoomed }
 
   /** Vai até um painel: troca de workspace se precisar, sai da tela de equipe e foca. */
   const reveal = (paneID: string) => {
     const ws = live.current.state.workspaces.find((w) => w.panes.some((p) => p.id === paneID))
     if (!ws) return
     setSetup(undefined)
+    setSettings(false)
     if (live.current.zoomed && live.current.zoomed !== paneID) setZoomed(undefined)
     if (live.current.state.selectedID !== ws.id) void window.duo.selectWorkspace(ws.id)
     setFocused(paneID)
@@ -67,8 +73,8 @@ export function App() {
     })
     // Aviso de "terminou": não aparece para o painel em foco com a janela ativa (já está à vista).
     const offNotice = window.duo.onNotice((event) => {
-      const { state, focused, setup } = live.current
-      const visible = !setup && state.selectedID === event.workspaceID && focused === event.paneID
+      const { state, focused, setup, settings } = live.current
+      const visible = !setup && !settings && state.selectedID === event.workspaceID && focused === event.paneID
       if (document.hasFocus() && visible) return
       notices.show({
         paneID: event.paneID,
@@ -82,6 +88,7 @@ export function App() {
     const offReveal = window.duo.onReveal(reveal)
     void window.duo.getState().then(setState)
     void window.duo.getCatalog().then(setCatalog)
+    void migrateLocalSoundPrefs()
     return () => {
       offState()
       offCatalog()
@@ -127,6 +134,8 @@ export function App() {
 
   const selected = state.workspaces.find((w) => w.id === state.selectedID)
   const mod = isMac() ? '⌘' : 'Ctrl+'
+  /** Nova equipe ou Ajustes ocupando a área central no lugar dos painéis. */
+  const screenOpen = !!setup || settings
 
   return (
     <div className="app">
@@ -147,7 +156,7 @@ export function App() {
         )}
         <div className="spacer" />
         <LayoutPicker
-          ws={setup ? undefined : selected}
+          ws={screenOpen ? undefined : selected}
           layouts={catalog.layouts}
           openRequest={layoutOpen}
           namingRequest={layoutNaming}
@@ -166,9 +175,10 @@ export function App() {
         {state.workspaces.map((ws) => (
           <div
             key={ws.id}
-            className={`tab ${ws.id === state.selectedID && !setup ? 'tab-on' : ''}`}
+            className={`tab ${ws.id === state.selectedID && !screenOpen ? 'tab-on' : ''}`}
             onClick={() => {
               setSetup(undefined)
+              setSettings(false)
               void window.duo.selectWorkspace(ws.id)
             }}
             title={ws.directory}
@@ -190,7 +200,16 @@ export function App() {
           +
         </button>
         <div className="spacer" />
-        {selected && !setup && (
+        <button
+          className="ghost"
+          onClick={() => {
+            setSetup(undefined)
+            setSettings(true)
+          }}
+        >
+          Ajustes
+        </button>
+        {selected && !screenOpen && (
           <>
             <button className="ghost" onClick={() => setSetup({ workspaceID: selected.id })}>
               + Equipe aqui
@@ -203,13 +222,13 @@ export function App() {
       </nav>
       <div className="body">
         {state.sidebarVisible && (
-          <Sidebar state={state} catalog={catalog} ws={setup ? undefined : selected} focused={focused} onFocus={reveal} />
+          <Sidebar state={state} catalog={catalog} ws={screenOpen ? undefined : selected} focused={focused} onFocus={reveal} />
         )}
         <main className="content">
           {/* Todos os workspaces ficam montados (escondidos): terminais e claude.ai não recarregam. */}
           {state.ready &&
             state.workspaces.map((ws) => (
-              <div key={ws.id} className={`ws-layer${!setup && ws.id === state.selectedID && ws.panes.length ? '' : ' ws-layer-hidden'}`}>
+              <div key={ws.id} className={`ws-layer${!screenOpen && ws.id === state.selectedID && ws.panes.length ? '' : ' ws-layer-hidden'}`}>
                 <WorkspaceView
                   ws={ws}
                   state={state}
@@ -226,7 +245,8 @@ export function App() {
           {state.ready && setup && (
             <TeamSetup state={state} catalog={catalog} workspaceID={setup.workspaceID} onClose={() => setSetup(undefined)} />
           )}
-          {state.ready && !setup && !selected && (
+          {state.ready && settings && !setup && <Settings state={state} onClose={() => setSettings(false)} />}
+          {state.ready && !screenOpen && !selected && (
             <div className="empty">
               <p>Nenhum workspace aberto.</p>
               <button className="primary" onClick={() => setSetup({})}>
@@ -234,7 +254,7 @@ export function App() {
               </button>
             </div>
           )}
-          {state.ready && !setup && selected && selected.panes.length === 0 && (
+          {state.ready && !screenOpen && selected && selected.panes.length === 0 && (
             <div className="empty">
               <p>Workspace sem painéis.</p>
               <button className="primary" onClick={() => setSetup({ workspaceID: selected.id })}>

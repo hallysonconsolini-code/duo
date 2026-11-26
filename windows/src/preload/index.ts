@@ -1,3 +1,4 @@
+import { homedir } from 'node:os'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { type DuoAPI, IPC, type UICommand } from '@shared/ipc'
 import type { AppState, Catalog, NoticeEvent } from '@shared/types'
@@ -62,6 +63,9 @@ const api: DuoAPI = {
   onNotice: (cb) => listen<[NoticeEvent]>(IPC.notice, cb),
   onPlaySound: (cb) => listen<[string, number]>(IPC.playSound, cb),
   onReveal: (cb) => listen<[string]>(IPC.reveal, cb),
+  getNoticePrefs: () => ipcRenderer.invoke(IPC.getNoticePrefs),
+  openConfigDir: (account) => ipcRenderer.invoke(IPC.openConfigDir, account),
+  homeDir: homedir(),
   setNoticePrefs: (patch) => ipcRenderer.invoke(IPC.setNoticePrefs, patch),
   addWebPane: (ws, account) => ipcRenderer.invoke(IPC.addWebPane, ws, account),
   clearWebData: (account) => ipcRenderer.invoke(IPC.clearWebData, account),

@@ -1,6 +1,7 @@
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BrowserWindow, Menu, clipboard, type MenuItemConstructorOptions, Notification, app, dialog, ipcMain } from 'electron'
+import { BrowserWindow, Menu, clipboard, shell, type MenuItemConstructorOptions, Notification, app, dialog, ipcMain } from 'electron'
+import { effectiveConfigDir } from './stores'
 import { Updater } from './updater'
 import { clearWebData, cleanUserAgent, setUpWebPanes } from './web'
 import { Cockpit } from './cockpit'
@@ -190,6 +191,15 @@ async function chooseFolder(): Promise<string | undefined> {
 
 function registerIPC(): void {
   ipcMain.handle(IPC.getState, () => fullState())
+  ipcMain.handle(IPC.getNoticePrefs, () => cockpit.workspaces.noticePrefs)
+  ipcMain.handle(IPC.openConfigDir, async (_e, accountID: string) => {
+    const account = cockpit.accounts.account(accountID)
+    if (!account) return
+    const dir = effectiveConfigDir(account)
+    mkdirSync(dir, { recursive: true })
+    const error = await shell.openPath(dir)
+    if (error) console.error('Duo: não abriu a pasta da conta:', error)
+  })
   ipcMain.handle(IPC.setNoticePrefs, (_e, patch: Partial<NoticePrefs>) => cockpit.setNoticePrefs(patch ?? {}))
   ipcMain.handle(IPC.addWebPane, (_e, ws: string, account: string) => cockpit.addPane('web', account, ws)?.id)
   ipcMain.handle(IPC.clearWebData, (_e, accountID: string) => {

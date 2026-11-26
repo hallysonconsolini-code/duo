@@ -1,148 +1,473 @@
-// Interface PROVISÓRIA da Fase 2, só para testar o fluxo de equipe.
-// A tela final vem com os componentes do p3.
-import { useEffect, useMemo, useState } from 'react'
-import type { AIModel, Effort } from '@shared/roles'
-import type { TeamSlot } from '@shared/teams'
-import type { AppState, Catalog, RoleInfo } from '@shared/types'
+// Tela de nova equipe, na área central. Porte do TeamSetupView.swift.
+import { type CSSProperties, useEffect, useRef, useState } from 'react'
+import type { TeamSlot, TeamTemplate } from '@shared/teams'
+import { type AccountInfo, type AppState, type Catalog, type RoleInfo, nextPaneName } from '@shared/types'
+import { EFFORTS, EFFORT_LABELS, MODELS, screenKeys } from './options'
+import { RoleEditor } from './RoleEditor'
+import {
+  CountStepper, DuoButton, DuoField, DuoIcon, DuoMenuPicker, GlyphButton, RoleIcon, SectionHeader, SectionLabel,
+  SegmentedChoice,
+} from './ui'
+import './screens.css'
 
-// Só `import type` de roles.ts no renderer (ele importa node:fs).
-const AI_MODELS: AIModel[] = ['opus', 'sonnet', 'haiku']
-const EFFORTS: Effort[] = ['low', 'medium', 'high']
+// Ids fixos dos templates do Duo (teams.ts, que o renderer só importa como tipo).
+const STANDARD_ID = '00000000-0000-0000-0000-00000000D001'
+const BUILT_IN_IDS = [STANDARD_ID, '00000000-0000-0000-0000-00000000D002']
+
+type Choice = { kind: 'single' } | { kind: 'template'; id: string } | { kind: 'custom' }
 
 const newID = () => crypto.randomUUID().toUpperCase()
 
+const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
+
+/** Compara pastas como o main: sem barra no fim e, no Windows, sem diferenciar maiúsculas. */
+const samePath = (a: string, b: string) => {
+  const clean = (p: string) => {
+    const trimmed = p.replace(/(?<=.)[\\/]+$/, '')
+    return window.duo.platform === 'win32' ? trimmed.toLowerCase() : trimmed
+  }
+  return clean(a) === clean(b)
+}
+
 export function TeamSetup(props: { state: AppState; catalog: Catalog; workspaceID?: string; onClose(): void }) {
   const { state, catalog } = props
+  const isNew = props.workspaceID === undefined
   const target = state.workspaces.find((w) => w.id === props.workspaceID)
-  const [directory, setDirectory] = useState<string | undefined>(target?.directory)
-  const [choice, setChoice] = useState<string>(catalog.teams[0]?.id ?? 'single')
+
+  const [picked, setPicked] = useState<string>()
+  const directory = target?.directory ?? picked
+  const openWorkspace = target ?? (directory ? state.workspaces.find((w) => samePath(w.directory, directory)) : undefined)
+
+  const [choice, setChoice] = useState<Choice>({ kind: 'template', id: STANDARD_ID })
   const [slots, setSlots] = useState<TeamSlot[]>([])
-  const [singleAccount, setSingleAccount] = useState(state.accounts[0]?.id)
+  const [singleAccount, setSingleAccount] = useState<string>()
+  const [savingName, setSavingName] = useState<string>()
+  /** Papel aberto no editor, no lugar da lista de equipes. */
+  const [editing, setEditing] = useState<{ role: RoleInfo; isNew: boolean }>()
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const root = useRef<HTMLDivElement>(null)
 
-  const accountFor = (role: string) =>
-    state.accounts.some((a) => a.id === catalog.lastAccounts[role]) ? catalog.lastAccounts[role] : state.accounts[0]?.id
+  const defaultAccount = (roleID: string) => {
+    const last = catalog.lastAccounts[roleID]
+    return state.accounts.some((a) => a.id === last) ? last : state.accounts[0]?.id
+  }
+  const roleInfo = (id: string) => [...catalog.roles, ...catalog.archivedInUse].find((r) => r.id === id)
+  const orderOf = (id: string) => {
+    const i = catalog.roles.findIndex((r) => r.id === id)
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i
+  }
 
-  // Trocar a escolha remonta a composição (com a última conta de cada papel).
+  /** Monta a composição de um template. Papéis arquivados ficam de fora. */
+  const templateSlots = (team: TeamTemplate | undefined): TeamSlot[] =>
+    (team?.slots ?? [])
+      .filter((s) => catalog.roles.some((r) => r.id === s.role))
+      .map((s) => ({ ...s, id: newID(), accountID: defaultAccount(s.role) }))
+
+  const select = (next: Choice) => {
+    setChoice(next)
+    setSavingName(undefined)
+    setSlots(next.kind === 'template' ? templateSlots(catalog.teams.find((t) => t.id === next.id)) : [])
+  }
+
+  // A equipe padrão entra assim que o catálogo chega.
+  const started = useRef(false)
   useEffect(() => {
-    if (choice === 'single' || choice === 'custom') {
-      setSlots([])
-      return
-    }
-    const team = catalog.teams.find((t) => t.id === choice)
-    setSlots((team?.slots ?? []).map((s) => ({ ...s, id: newID(), accountID: accountFor(s.role) })))
+    if (started.current || catalog.teams.length === 0) return
+    started.current = true
+    select({ kind: 'template', id: STANDARD_ID })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [choice])
-
-  const roleOf = useMemo(() => {
-    const map = new Map<string, RoleInfo>()
-    for (const r of [...catalog.roles, ...catalog.archivedInUse]) map.set(r.id, r)
-    return (id: string) => map.get(id)
   }, [catalog])
 
-  const addRole = (role: RoleInfo) =>
-    setSlots([...slots, { id: newID(), role: role.id, model: role.defaultModel, effort: role.defaultEffort, accountID: accountFor(role.id) }])
-  const patch = (id: string, change: Partial<TeamSlot>) => setSlots(slots.map((s) => (s.id === id ? { ...s, ...change } : s)))
+  // Foco na tela, para o Esc e o Enter funcionarem (também ao voltar do editor).
+  useEffect(() => {
+    if (!editing) root.current?.focus()
+  }, [editing])
 
-  const open = async () => {
-    if (!directory) return
-    setBusy(true)
-    await window.duo.openTeam({
-      directory,
-      workspaceID: target?.id,
-      slots: choice === 'single' ? [] : slots,
-      singleAccountID: singleAccount,
+  /** Mexer na composição de um template vira equipe personalizada. */
+  const edited = () => setChoice((c) => (c.kind === 'template' ? { kind: 'custom' } : c))
+
+  const add = (role: RoleInfo) => {
+    const slot: TeamSlot = {
+      id: newID(), role: role.id, model: role.defaultModel, effort: role.defaultEffort, accountID: defaultAccount(role.id),
+    }
+    // Mantém os papéis agrupados na ordem do catálogo.
+    setSlots((list) => {
+      let at = 0
+      list.forEach((s, i) => {
+        if (orderOf(s.role) <= orderOf(role.id)) at = i + 1
+      })
+      return [...list.slice(0, at), slot, ...list.slice(at)]
     })
-    setBusy(false)
-    props.onClose()
+    edited()
+  }
+  const removeAt = (index: number) => {
+    if (index < 0) return
+    setSlots((list) => list.filter((_, i) => i !== index))
+    edited()
+  }
+  const patch = (id: string, change: Partial<TeamSlot>) =>
+    setSlots((list) => list.map((s) => (s.id === id ? { ...s, ...change } : s)))
+
+  const run = async (action: () => Promise<void>) => {
+    setError(undefined)
+    try {
+      await action()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  const saveTemplate = () => {
+    const name = savingName?.trim()
+    if (!name) return
+    void run(async () => {
+      const template = await window.duo.teamSave(name, slots)
+      setSavingName(undefined)
+      setChoice({ kind: 'template', id: template.id })
+    })
+  }
+
+  const single = choice.kind === 'single'
+  const canConfirm = !!directory && !busy && (single || slots.length > 0)
+  const verb = openWorkspace ? 'Adicionar' : 'Abrir'
+  const confirmTitle = busy ? 'Abrindo…' : single ? verb : `${verb} equipe (${slots.length})`
+
+  const confirm = () => {
+    if (!canConfirm) return
+    setBusy(true)
+    void run(async () => {
+      await window.duo.openTeam({
+        directory,
+        workspaceID: target?.id,
+        slots: single ? [] : slots,
+        singleAccountID: singleAccount ?? state.accounts[0]?.id,
+      })
+      props.onClose()
+    }).finally(() => setBusy(false))
+  }
+
+  /** Nomes que os painéis novos vão receber. */
+  const paneNames = () => {
+    const panes = [...(openWorkspace?.panes ?? [])]
+    return slots.map(() => {
+      const name = nextPaneName({ id: '', name: '', directory: '', panes })
+      panes.push({ id: name, kind: 'claude', name, accountID: '', directory: '' })
+      return name
+    })
+  }
+  const names = paneNames()
+  const coders = slots.filter((s) => roleInfo(s.role)?.editsCode).length
+
+  const header = (
+    <header className="ts-header">
+      <h1>{isNew ? 'Nova equipe' : 'Adicionar equipe'}</h1>
+      {directory && <span>{folderName(directory)}</span>}
+    </header>
+  )
+
+  if (editing) {
+    return (
+      <div className="screen" key="editor">
+        <div className="screen-column">
+          {header}
+          <RoleEditor
+            key={editing.role.id}
+            role={editing.role}
+            isNew={editing.isNew}
+            onClose={() => setEditing(undefined)}
+            // O papel apagado sai também da composição que está sendo montada.
+            onArchived={(id) => setSlots((list) => list.filter((s) => s.role !== id))}
+          />
+        </div>
+      </div>
+    )
   }
 
   return (
-    <div className="setup">
-      <h2>{target ? `Adicionar equipe a ${target.name}` : 'Nova equipe'}</h2>
-      <div className="row">
-        <span className="label">Pasta</span>
-        <span className="mono">{directory ?? 'nenhuma'}</span>
-        {!target && (
-          <button className="ghost" onClick={async () => setDirectory((await window.duo.chooseFolder()) ?? directory)}>
-            Escolher…
-          </button>
-        )}
-      </div>
-      <div className="row">
-        <span className="label">Equipe</span>
-        <select value={choice} onChange={(e) => setChoice(e.target.value)}>
-          <option value="single">Um painel, sem papel</option>
-          {catalog.teams.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-          <option value="custom">Personalizada</option>
-        </select>
-      </div>
-      {choice === 'single' ? (
-        <div className="row">
-          <span className="label">Conta</span>
-          <AccountSelect state={state} value={singleAccount} onChange={setSingleAccount} />
-        </div>
-      ) : (
-        <>
-          {slots.map((slot) => {
-            const role = roleOf(slot.role)
-            return (
-              <div className="row" key={slot.id}>
-                <span className="label" style={{ color: role?.colorHex }}>
-                  {role?.title ?? slot.role}
-                </span>
-                <AccountSelect state={state} value={slot.accountID} onChange={(accountID) => patch(slot.id, { accountID })} />
-                <select value={slot.model} onChange={(e) => patch(slot.id, { model: e.target.value as AIModel })}>
-                  {AI_MODELS.map((m) => (
-                    <option key={m}>{m}</option>
-                  ))}
-                </select>
-                <select value={slot.effort} onChange={(e) => patch(slot.id, { effort: e.target.value as Effort })}>
-                  {EFFORTS.map((m) => (
-                    <option key={m}>{m}</option>
-                  ))}
-                </select>
-                <button className="icon" onClick={() => setSlots(slots.filter((s) => s.id !== slot.id))}>
-                  ×
-                </button>
+    <div className="screen" ref={root} tabIndex={-1} onKeyDown={screenKeys(props.onClose, confirm)}>
+      <div className="screen-column">
+        {header}
+
+        {isNew && (
+          <section className="ts-folder-section">
+            <SectionHeader title="Pasta do projeto" subtitle="onde a equipe vai trabalhar" />
+            <div className="ts-folder">
+              <DuoIcon
+                symbol={directory ? 'folder.fill' : 'folder.badge.plus'}
+                size={20}
+                color={directory ? 'var(--duo-soft)' : 'var(--duo-faint)'}
+              />
+              <div className="ts-folder-text">
+                {directory ? (
+                  <>
+                    <strong>{folderName(directory)}</strong>
+                    <span className="ts-path" title={directory}>{directory}</span>
+                    {openWorkspace && (
+                      <span className="ts-warning">Já aberta como workspace. A equipe será adicionada a ele.</span>
+                    )}
+                  </>
+                ) : (
+                  <span>Nenhuma pasta escolhida.</span>
+                )}
               </div>
-            )
-          })}
-          <div className="row wrap">
-            <span className="label">Adicionar</span>
-            {catalog.roles.map((r) => (
-              <button key={r.id} className="ghost" style={{ color: r.colorHex }} onClick={() => addRole(r)}>
-                + {r.short}
-              </button>
-            ))}
+              <DuoButton
+                kind={directory ? 'secondary' : 'primary'}
+                onClick={() => void run(async () => {
+                  const folder = await window.duo.chooseFolder()
+                  if (folder) setPicked(folder)
+                })}
+              >
+                {directory ? 'Trocar' : 'Selecionar pasta…'}
+              </DuoButton>
+            </div>
+          </section>
+        )}
+
+        <div className="ts-body">
+          <nav className="ts-list" aria-label="Equipes">
+            <div className="ts-list-label">
+              <SectionLabel text="Equipes" />
+            </div>
+            <TeamRow title="Um painel só" subtitle="sem papéis" active={single} onSelect={() => select({ kind: 'single' })} />
+            {catalog.teams.map((team) => {
+              const active = choice.kind === 'template' && choice.id === team.id
+              return (
+                <TeamRow
+                  key={team.id}
+                  title={team.name}
+                  subtitle={`${team.slots.length} ${team.slots.length === 1 ? 'painel' : 'painéis'}`}
+                  active={active}
+                  onSelect={() => select({ kind: 'template', id: team.id })}
+                  onRemove={
+                    BUILT_IN_IDS.includes(team.id)
+                      ? undefined
+                      : () => void run(async () => {
+                          await window.duo.teamRemove(team.id)
+                          if (active) select({ kind: 'template', id: STANDARD_ID })
+                        })
+                  }
+                />
+              )
+            })}
+            <TeamRow
+              title="Personalizada"
+              subtitle="monte do zero"
+              active={choice.kind === 'custom'}
+              onSelect={() => select({ kind: 'custom' })}
+            />
+          </nav>
+
+          <div className="ts-detail">
+            {single ? (
+              <section className="ts-section">
+                <SectionHeader title="Conta" subtitle="abre um Claude Code comum, sem papel" />
+                <div>
+                  <AccountPicker accounts={state.accounts} value={singleAccount ?? state.accounts[0]?.id} onChange={setSingleAccount} />
+                </div>
+              </section>
+            ) : (
+              <>
+                <section className="ts-section">
+                  <SectionHeader title="Composição" subtitle="quantos membros de cada papel" />
+                  <div className="ts-cards">
+                    {catalog.roles.map((role) => (
+                      <RoleCard
+                        key={role.id}
+                        role={role}
+                        count={slots.filter((s) => s.role === role.id).length}
+                        onDecrement={() => removeAt(slots.map((s) => s.role).lastIndexOf(role.id))}
+                        onIncrement={() => add(role)}
+                        onEdit={() => setEditing({ role, isNew: false })}
+                      />
+                    ))}
+                    <button
+                      type="button"
+                      className="ts-new-card"
+                      title="Criar um papel novo"
+                      onClick={() => void run(async () => {
+                        const draft = await window.duo.roleDraft()
+                        setEditing({ role: { ...draft, builtIn: false, edited: false }, isNew: true })
+                      })}
+                    >
+                      <span>+</span>
+                      <strong>Novo papel</strong>
+                    </button>
+                  </div>
+                </section>
+
+                <section className="ts-section">
+                  <SectionHeader title="Membros" subtitle="conta, modelo e esforço de cada painel">
+                    <span className="ts-count">{slots.length} {slots.length === 1 ? 'painel' : 'painéis'}</span>
+                  </SectionHeader>
+                  {slots.length === 0 ? (
+                    <p className="ts-empty">Nenhum membro. Adicione papéis com o + nos cards acima.</p>
+                  ) : (
+                    <div className="ts-members">
+                      <div className="ts-member ts-columns">
+                        <span />
+                        <span>papel</span>
+                        <span>conta</span>
+                        <span>modelo</span>
+                        <span>esforço</span>
+                      </div>
+                      {slots.map((slot, index) => {
+                        const role = roleInfo(slot.role)
+                        const color = role?.colorHex ?? '#6B7280'
+                        return (
+                          <div className="ts-member" key={slot.id}>
+                            <span className="ts-pane">{names[index]}</span>
+                            <span className="ts-member-role" style={{ color }} title={role?.title}>
+                              <RoleIcon role={role ?? { symbol: 'questionmark.circle', colorHex: color }} size={12} />
+                              <span>{role?.title ?? slot.role}</span>
+                            </span>
+                            <AccountPicker
+                              accounts={state.accounts}
+                              value={slot.accountID}
+                              onChange={(accountID) => patch(slot.id, { accountID })}
+                            />
+                            <span>
+                              <SegmentedChoice
+                                ariaLabel={`Modelo de ${names[index]}`}
+                                options={MODELS}
+                                selection={slot.model}
+                                onChange={(model) => {
+                                  patch(slot.id, { model })
+                                  edited()
+                                }}
+                                label={(m) => m}
+                                tint={color}
+                              />
+                            </span>
+                            <span>
+                              <SegmentedChoice
+                                ariaLabel={`Esforço de ${names[index]}`}
+                                options={EFFORTS}
+                                selection={slot.effort}
+                                onChange={(effort) => {
+                                  patch(slot.id, { effort })
+                                  edited()
+                                }}
+                                label={(e) => EFFORT_LABELS[e]}
+                                tint={color}
+                              />
+                            </span>
+                            <GlyphButton help={`Remover ${names[index]}`} onClick={() => removeAt(index)}>
+                              ×
+                            </GlyphButton>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                  {coders >= 2 && (
+                    <p className="ts-note">
+                      Cada dev trabalha numa cópia isolada do repositório (git worktree) em .claude/worktrees/. O gerente
+                      junta as branches.
+                    </p>
+                  )}
+                </section>
+              </>
+            )}
           </div>
-        </>
-      )}
-      <div className="row">
-        <button className="primary" disabled={!directory || busy || (choice !== 'single' && slots.length === 0)} onClick={open}>
-          {busy ? 'Abrindo…' : 'Abrir'}
-        </button>
-        <button className="ghost" onClick={props.onClose}>
-          Cancelar
-        </button>
+        </div>
+
+        {error && <p className="screen-error" role="alert">{error}</p>}
+
+        <footer className="ts-footer">
+          {!single &&
+            (savingName === undefined ? (
+              <DuoButton kind="ghost" disabled={slots.length === 0} onClick={() => setSavingName('')}>
+                Salvar como template
+              </DuoButton>
+            ) : (
+              <>
+                <DuoField
+                  autoFocus
+                  width={180}
+                  aria-label="Nome do template"
+                  placeholder="Nome do template"
+                  value={savingName}
+                  onChange={(e) => setSavingName(e.target.value)}
+                  // Enter e Esc valem só para o nome, não para a tela.
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return
+                    e.preventDefault()
+                    if (e.key === 'Enter') saveTemplate()
+                    else setSavingName(undefined)
+                  }}
+                />
+                <DuoButton disabled={!savingName.trim()} onClick={saveTemplate}>Salvar</DuoButton>
+                <DuoButton kind="ghost" onClick={() => setSavingName(undefined)}>Cancelar</DuoButton>
+              </>
+            ))}
+          <span className="screen-spacer" />
+          <DuoButton onClick={props.onClose}>Cancelar</DuoButton>
+          <DuoButton kind="primary" disabled={!canConfirm} onClick={confirm}>{confirmTitle}</DuoButton>
+        </footer>
       </div>
     </div>
   )
 }
 
-function AccountSelect(props: { state: AppState; value?: string; onChange(id: string): void }) {
+function TeamRow(props: { title: string; subtitle: string; active: boolean; onSelect(): void; onRemove?: () => void }) {
   return (
-    <select value={props.value} onChange={(e) => props.onChange(e.target.value)}>
-      {props.state.accounts.map((a) => (
-        <option key={a.id} value={a.id}>
-          {a.name}
-        </option>
-      ))}
-    </select>
+    <div className={`ts-row${props.active ? ' ts-row-on' : ''}`}>
+      <button type="button" className="ts-row-main" aria-current={props.active} onClick={props.onSelect}>
+        <strong>{props.title}</strong>
+        <span>{props.subtitle}</span>
+      </button>
+      {props.onRemove && (
+        <GlyphButton help="Apagar template" onClick={props.onRemove}>
+          ×
+        </GlyphButton>
+      )}
+    </div>
+  )
+}
+
+/** Card de um papel na composição: apagado com 0 membros, aceso na cor do papel com 1 ou mais. */
+function RoleCard(props: {
+  role: RoleInfo
+  count: number
+  onDecrement(): void
+  onIncrement(): void
+  onEdit(): void
+}) {
+  const { role, count } = props
+  return (
+    <div
+      className={`ts-card${count > 0 ? ' ts-card-lit' : ''}`}
+      style={{ '--role': role.colorHex } as CSSProperties}
+    >
+      <RoleIcon role={role} size={22} lit={count > 0} />
+      <strong title={role.title}>{role.title}</strong>
+      <span className="ts-card-blurb" title={role.blurb}>{role.blurb || ' '}</span>
+      <span className="ts-card-default">{role.defaultModel} · {EFFORT_LABELS[role.defaultEffort]}</span>
+      <span className="screen-spacer" />
+      <CountStepper
+        value={count}
+        tint={role.colorHex}
+        help={role.short}
+        onDecrement={props.onDecrement}
+        onIncrement={props.onIncrement}
+      />
+      <GlyphButton className="ts-card-edit" help={`Editar papel ${role.short}`} onClick={props.onEdit}>
+        ✎
+      </GlyphButton>
+    </div>
+  )
+}
+
+function AccountPicker(props: { accounts: AccountInfo[]; value?: string; onChange(id: string): void }) {
+  return (
+    <DuoMenuPicker
+      label="Conta"
+      width={104}
+      options={props.accounts.map((a) => ({ value: a.id, label: a.name, color: a.colorHex }))}
+      selection={props.value ?? ''}
+      onChange={props.onChange}
+    />
   )
 }
 
