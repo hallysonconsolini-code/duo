@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { type DuoAPI, IPC } from '@shared/ipc'
-import type { AppState } from '@shared/types'
+import type { AppState, Catalog } from '@shared/types'
 
 const api: DuoAPI = {
   platform: process.platform,
@@ -10,6 +10,12 @@ const api: DuoAPI = {
     ipcRenderer.on(IPC.state, listener)
     return () => ipcRenderer.removeListener(IPC.state, listener)
   },
+  getCatalog: () => ipcRenderer.invoke(IPC.getCatalog),
+  onCatalog(cb) {
+    const listener = (_e: unknown, catalog: Catalog) => cb(catalog)
+    ipcRenderer.on(IPC.catalog, listener)
+    return () => ipcRenderer.removeListener(IPC.catalog, listener)
+  },
   onPtyData(cb) {
     const listener = (_e: unknown, paneID: string, data: string) => cb(paneID, data)
     ipcRenderer.on(IPC.ptyData, listener)
@@ -18,6 +24,20 @@ const api: DuoAPI = {
   ptyInput: (paneID, data) => ipcRenderer.send(IPC.ptyInput, paneID, data),
   ptyResize: (paneID, cols, rows) => ipcRenderer.send(IPC.ptyResize, paneID, cols, rows),
   ptySnapshot: (paneID) => ipcRenderer.invoke(IPC.ptySnapshot, paneID),
+  chooseFolder: () => ipcRenderer.invoke(IPC.chooseFolder),
+  openTeam: (request) => ipcRenderer.invoke(IPC.openTeam, request),
+  newMember: (request) => ipcRenderer.invoke(IPC.newMember, request),
+  chooseRole: (paneID, roleID) => ipcRenderer.invoke(IPC.chooseRole, paneID, roleID),
+  accountCreate: () => ipcRenderer.invoke(IPC.accountCreate),
+  accountUpdate: (id, patch) => ipcRenderer.invoke(IPC.accountUpdate, id, patch),
+  accountRemove: (id) => ipcRenderer.invoke(IPC.accountRemove, id),
+  roleDraft: () => ipcRenderer.invoke(IPC.roleDraft),
+  roleCreate: (role) => ipcRenderer.invoke(IPC.roleCreate, role),
+  roleUpdate: (role) => ipcRenderer.invoke(IPC.roleUpdate, role),
+  roleRestore: (id) => ipcRenderer.invoke(IPC.roleRestore, id),
+  roleArchive: (id) => ipcRenderer.invoke(IPC.roleArchive, id),
+  teamSave: (name, slots) => ipcRenderer.invoke(IPC.teamSave, name, slots),
+  teamRemove: (id) => ipcRenderer.invoke(IPC.teamRemove, id),
   openWorkspace: () => ipcRenderer.invoke(IPC.openWorkspace),
   closeWorkspace: (id) => ipcRenderer.invoke(IPC.closeWorkspace, id),
   selectWorkspace: (id) => ipcRenderer.invoke(IPC.selectWorkspace, id),

@@ -1,10 +1,22 @@
-import { basename } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, resolve } from 'node:path'
 import { Bridge, type BridgeRequest, type BridgeResponse } from './bridge'
 import { definitions, instructions } from './mcpTools'
+import { Paths } from './paths'
+import { RoleStore } from './roleStore'
 import { AccountStore, WorkspaceStore, newID, syncZones, zoneForNewPane } from './stores'
+import { TeamStore } from './teamStore'
 import { TerminalSession } from './terminal'
+import { createWorktree } from './worktrees'
+import { type RoleID, buildTeamPrompt, isBuiltInRole } from '@shared/roles'
+import { type TeamSlot, slotFor } from '@shared/teams'
 import {
   type AppState,
+  type Catalog,
+  type NewMemberRequest,
+  type OpenTeamRequest,
+  type RoleInfo,
+  modelFamily,
   type PaneKind,
   type PaneRuntime,
   type PaneSpec,
@@ -18,6 +30,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 export interface CockpitHost {
   /** Estado mudou (o renderer redesenha). */
   stateChanged(): void
+  /** Papéis, equipes ou contas por papel mudaram. */
+  catalogChanged(): void
   /** Saída de um terminal. */
   ptyData(paneID: string, data: string): void
   /** Pergunta sim/não ao usuário. */
@@ -38,6 +52,8 @@ interface Waiter {
 export class Cockpit {
   readonly accounts = new AccountStore()
   readonly workspaces = new WorkspaceStore()
+  readonly roles = new RoleStore(Paths.rolesFile)
+  readonly teams = new TeamStore(Paths.teamsFile, Paths.teamAccountsFile)
   readonly terminals = new Map<string, TerminalSession>()
   ready = false
 
@@ -47,7 +63,7 @@ export class Cockpit {
   private replyTo = new Map<string, string>()
   private replyBaseline = new Map<string, string | undefined>()
 
-  constructor(private readonly host: CockpitHost) {
+  constructor(readonly host: CockpitHost) {
     this.bridge = new Bridge((req) => this.handle(req))
   }
 
@@ -63,14 +79,37 @@ export class Cockpit {
   state(): AppState {
     const runtime: Record<string, PaneRuntime> = {}
     for (const [id, t] of this.terminals) {
-      runtime[id] = { status: t.status, title: t.title, actualModel: t.actualModel, requestedModel: t.requestedModel }
+      const mismatch = t.modelMismatch
+      runtime[id] = {
+        status: t.status,
+        title: t.title,
+        requestedModel: t.requestedModel,
+        actualModel: t.actualModel,
+        modelMismatch: mismatch,
+        modelWarning: mismatch ? `pediu ${t.requestedModel} · rodando ${modelFamily(t.actualModel ?? '?')}` : undefined,
+      }
     }
     return {
-      accounts: this.accounts.accounts,
+      accounts: this.accounts.infos,
       workspaces: this.workspaces.workspaces,
       selectedID: this.workspaces.selectedID,
       runtime,
       ready: this.ready,
+    }
+  }
+
+  catalog(): Catalog {
+    const info = (id: RoleID): RoleInfo => ({
+      ...this.roles.role(id),
+      builtIn: isBuiltInRole(id),
+      edited: this.roles.isEdited(id),
+    })
+    const inUse = new Set(this.workspaces.workspaces.flatMap((w) => w.panes.flatMap((p) => (p.role ? [p.role] : []))))
+    return {
+      roles: this.roles.all.map((r) => info(r.id)),
+      archivedInUse: [...inUse].filter((id) => !this.roles.isAvailable(id)).map(info),
+      teams: this.teams.all,
+      lastAccounts: this.teams.lastAccounts,
     }
   }
 
@@ -89,6 +128,8 @@ export class Cockpit {
     term.on('change', () => this.host.stateChanged())
     term.on('exit', () => this.resumeWaiters(pane.id))
     this.terminals.set(pane.id, term)
+    // Retomada: o aviso de modelo já aparece com a última resposta gravada.
+    term.refreshActualModel()
     return term
   }
 
@@ -129,17 +170,166 @@ export class Cockpit {
   }
 
   /** O painel novo entra na zona com menos painéis. */
-  addPane(kind: PaneKind, accountID: string | undefined, workspaceID?: string, prompt?: string): PaneSpec | undefined {
+  addPane(
+    kind: PaneKind,
+    accountID: string | undefined,
+    workspaceID?: string,
+    prompt?: string,
+    askRole = false,
+  ): PaneSpec | undefined {
     const ws = this.workspaces.workspaces.find((w) => w.id === (workspaceID ?? this.workspaces.selectedID))
     const account = (accountID && this.accounts.account(accountID)) || this.accounts.accounts[0]
     if (!ws || !account) return undefined
     const pane: PaneSpec = { id: newID(), kind, name: nextPaneName(ws), accountID: account.id, directory: ws.directory }
     syncZones(ws)
     pane.zone = zoneForNewPane(ws)
+    // Com askRole, o painel aparece em "escolher papel" e o claude só inicia em chooseRole.
+    if (kind === 'claude' && askRole) pane.awaitingRole = true
     ws.panes.push(pane)
-    if (kind === 'claude') this.launch(pane, prompt)
+    if (kind === 'claude' && !pane.awaitingRole) this.launch(pane, prompt)
     this.changed()
     return pane
+  }
+
+  // MARK: Equipes
+
+  /** Workspace já aberto nesta pasta, se houver. */
+  workspaceAt(directory: string): Workspace | undefined {
+    const wanted = resolve(directory)
+    const same = (a: string) =>
+      process.platform === 'win32' ? resolve(a).toLowerCase() === wanted.toLowerCase() : resolve(a) === wanted
+    return this.workspaces.workspaces.find((w) => same(w.directory))
+  }
+
+  /** Membros com papel (para o prompt de equipe). */
+  private static team(ws: Workspace): PaneSpec[] {
+    return ws.panes.filter((p) => p.kind === 'claude' && p.role !== undefined)
+  }
+
+  private teamPrompt(pane: PaneSpec, team: PaneSpec[], projectDir: string): string | undefined {
+    return buildTeamPrompt(pane, team, projectDir, this.roles.data, homedir())
+  }
+
+  /** Dá papel, modelo e esforço a um painel. Quem edita código, com `isolate`, ganha worktree. */
+  private async assign(slot: TeamSlot, pane: PaneSpec, isolate: boolean, projectDir: string): Promise<void> {
+    pane.role = slot.role
+    pane.model = slot.model
+    pane.effort = slot.effort
+    if (isolate && this.roles.role(slot.role).editsCode) {
+      const tree = await createWorktree(projectDir, pane.name)
+      if (tree) {
+        pane.directory = tree.directory
+        pane.branch = tree.branch
+      }
+    }
+  }
+
+  /**
+   * Abre uma equipe numa pasta (finishTeamSetup + createTeam do Mac). Pasta já aberta:
+   * a equipe entra no workspace dela. Com 2 ou mais que editam código, cada um ganha um
+   * git worktree em .claude/worktrees/duo-pN, branch duo/pN.
+   */
+  async openTeam(request: OpenTeamRequest): Promise<string | undefined> {
+    const byID = request.workspaceID
+      ? this.workspaces.workspaces.find((w) => w.id === request.workspaceID)
+      : undefined
+    let ws = byID ?? this.workspaceAt(request.directory)
+    if (!ws) {
+      const directory = resolve(request.directory)
+      ws = { id: newID(), name: basename(directory) || directory, directory, panes: [] }
+      syncZones(ws)
+      this.workspaces.workspaces.push(ws)
+    }
+    this.workspaces.selectedID = ws.id
+
+    const slots = request.slots.filter((s) => this.roles.isAvailable(s.role) || isBuiltInRole(s.role))
+    if (slots.length === 0) {
+      this.addPane('claude', request.singleAccountID, ws.id)
+      return ws.id
+    }
+    this.teams.remember(slots)
+    this.host.catalogChanged()
+
+    const devCount = slots.filter((s) => this.roles.role(s.role).editsCode).length
+    const draft: Workspace = { ...ws, panes: [...ws.panes] }
+    const specs: PaneSpec[] = []
+    for (const slot of slots) {
+      const accountID = (slot.accountID && this.accounts.account(slot.accountID)?.id) ?? this.accounts.accounts[0]?.id
+      if (!accountID) continue
+      const pane: PaneSpec = { id: newID(), kind: 'claude', name: nextPaneName(draft), accountID, directory: ws.directory }
+      await this.assign(slot, pane, devCount >= 2, ws.directory)
+      draft.panes.push(pane)
+      specs.push(pane)
+    }
+    // A equipe inteira deste workspace (inclui membros que já estavam lá).
+    const team = Cockpit.team(draft)
+    for (const pane of specs) pane.systemPrompt = this.teamPrompt(pane, team, ws.directory)
+    // O workspace pode ter mudado enquanto o git rodava: acrescenta ao estado atual.
+    const live = this.workspaces.workspaces.find((w) => w.id === ws.id)
+    if (!live) return undefined
+    for (const pane of specs) {
+      pane.zone = zoneForNewPane(live)
+      live.panes.push(pane)
+      this.launch(pane)
+    }
+    this.changed()
+    return live.id
+  }
+
+  /** Novo membro com a equipe rodando: painel em "escolher papel" (⌘T / ⌘⇧T do Mac). */
+  newMember(request: NewMemberRequest): string | undefined {
+    const list = this.accounts.accounts
+    const focused = request.focusedPaneID ? this.workspaces.pane(request.focusedPaneID) : undefined
+    let accountID = focused?.accountID ?? list[0]?.id
+    if (request.otherAccount && list.length > 0) {
+      const i = list.findIndex((a) => a.id === accountID)
+      accountID = list[(i + 1) % list.length].id
+    }
+    return this.addPane('claude', accountID, request.workspaceID, undefined, true)?.id
+  }
+
+  /** Conclui o "escolher papel" e inicia o claude. `roleID` null = Claude Code comum. */
+  async chooseRole(paneID: string, roleID: RoleID | null): Promise<void> {
+    const ws = this.workspaces.workspaceContaining(paneID)
+    const pane = ws?.panes.find((p) => p.id === paneID)
+    if (!ws || !pane || !pane.awaitingRole) return
+    const updated: PaneSpec = { ...pane }
+    delete updated.awaitingRole
+    if (roleID) {
+      const role = this.roles.role(roleID)
+      // Com este, 2+ que editam código no workspace: o novo ganha worktree. Os que já existem não mudam.
+      const devs =
+        ws.panes.filter((p) => p.id !== paneID && p.role !== undefined && this.roles.role(p.role).editsCode).length +
+        (role.editsCode ? 1 : 0)
+      await this.assign(slotFor(role, pane.accountID), updated, devs >= 2, ws.directory)
+      const draft = ws.panes.map((p) => (p.id === paneID ? updated : p))
+      updated.systemPrompt = this.teamPrompt(updated, Cockpit.team({ ...ws, panes: draft }), ws.directory)
+    }
+    // Pode ter sido fechado enquanto o git rodava.
+    const i = ws.panes.findIndex((p) => p.id === paneID)
+    if (i < 0 || !ws.panes[i].awaitingRole) return
+    ws.panes[i] = updated
+    this.launch(updated)
+    this.changed()
+    this.host.catalogChanged()
+  }
+
+  // MARK: Contas
+
+  async removeAccount(id: string): Promise<boolean> {
+    const account = this.accounts.account(id)
+    if (!account || this.accounts.accounts.length <= 1) return false
+    const ok = await this.host.confirm(
+      `Remover “${account.name}”?`,
+      'Os painéis desta conta serão fechados. O login do Claude Code fica salvo em disco até você apagar a pasta da conta.',
+    )
+    if (!ok) return false
+    for (const ws of this.workspaces.workspaces) {
+      for (const pane of ws.panes.filter((p) => p.accountID === id)) await this.closePane(pane.id, false)
+    }
+    this.accounts.remove(id)
+    this.host.stateChanged()
+    return true
   }
 
   async closePane(id: string, confirm = true): Promise<void> {
@@ -393,7 +583,7 @@ export class Cockpit {
                 ? 'escolhendo papel'
                 : statusLabel[this.terminals.get(pane.id)?.status ?? 'exited']
           let who = pane.name
-          if (pane.role) who += ` (${pane.role})`
+          if (pane.role) who += ` (${this.roles.role(pane.role).short})`
           if (pane.model) who += ` · ${pane.model}`
           return `${who} · ${account} · ${status}${pane.id === caller ? '  ← você' : ''}`
         })

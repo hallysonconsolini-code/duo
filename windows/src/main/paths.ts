@@ -26,6 +26,16 @@ export const Paths = {
   get workspacesFile() {
     return join(appSupport(), 'workspaces.json')
   },
+  get rolesFile() {
+    return join(appSupport(), 'roles.json')
+  },
+  get teamsFile() {
+    return join(appSupport(), 'teams.json')
+  },
+  /** Última conta escolhida por papel (no Mac fica no UserDefaults). */
+  get teamAccountsFile() {
+    return join(appSupport(), 'team-accounts.json')
+  },
   get prefsFile() {
     return join(appSupport(), 'prefs.json')
   },
