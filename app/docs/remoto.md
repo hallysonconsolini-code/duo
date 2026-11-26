@@ -2,7 +2,7 @@
 
 Uma máquina é a **anfitriã**: roda os `claude`, tem as pastas e os worktrees. Outra é a **cliente**: mostra e controla os mesmos painéis ao vivo. As duas podem ser usadas ao mesmo tempo. Um Duo pode ser anfitrião e cliente ao mesmo tempo, e painéis locais e remotos convivem.
 
-Código: `src/shared/remote.ts` (tipos e mensagens), `src/main/remote/host.ts`, `src/main/remote/client.ts`, `cert.ts`, `fsList.ts`. A tela atual (`RemoteScreen.tsx`) é provisória.
+Código: `src/shared/remote.ts` (tipos e mensagens), `src/main/remote/host.ts`, `src/main/remote/client.ts`, `cert.ts`, `fsList.ts`. As telas ficam em `src/renderer/src/remote/` (Ajustes > Remoto, navegador de pastas e marca de remoto) e na nova equipe ("Onde").
 
 ## Transporte
 - WebSocket sobre TLS (`wss://<endereço>:<porta>/duo/v1`), mensagens JSON em texto. Porta padrão 47800.

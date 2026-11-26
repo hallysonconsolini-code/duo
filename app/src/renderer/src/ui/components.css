@@ -185,6 +185,8 @@
 .duo-status-attention { background: var(--duo-yellow); }
 .duo-status-exited { background: color-mix(in srgb, var(--duo-accent) 70%, transparent); }
 @keyframes duo-pulse { to { opacity: 0.35; } }
+.duo-status.duo-status-pulse { animation: duo-pulse 0.7s ease-in-out infinite alternate; }
+.duo-status.duo-status-still { animation: none; }
 
 /* ---- SectionLabel ---- */
 .duo-label {

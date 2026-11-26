@@ -3,6 +3,8 @@ import { type CSSProperties, useEffect, useRef, useState } from 'react'
 import type { TeamSlot, TeamTemplate } from '@shared/teams'
 import { type AccountInfo, type AppState, type Catalog, type RoleInfo, nextPaneName } from '@shared/types'
 import { EFFORTS, EFFORT_LABELS, MODELS, screenKeys } from './options'
+import { remoteErrorText } from './remote/errors'
+import { FolderBrowser } from './remote/FolderBrowser'
 import { RoleEditor } from './RoleEditor'
 import {
   CountStepper, DuoButton, DuoField, DuoIcon, DuoMenuPicker, GlyphButton, RoleIcon, SectionHeader, SectionLabel,
@@ -15,6 +17,9 @@ const STANDARD_ID = '00000000-0000-0000-0000-00000000D001'
 const BUILT_IN_IDS = [STANDARD_ID, '00000000-0000-0000-0000-00000000D002']
 
 type Choice = { kind: 'single' } | { kind: 'template'; id: string } | { kind: 'custom' }
+
+const EMPTY_CATALOG: Catalog = { roles: [], archivedInUse: [], teams: [], lastAccounts: {}, layouts: [] }
+const LOCAL = 'local'
 
 const newID = () => crypto.randomUUID().toUpperCase()
 
@@ -29,14 +34,49 @@ const samePath = (a: string, b: string) => {
   return clean(a) === clean(b)
 }
 
-export function TeamSetup(props: { state: AppState; catalog: Catalog; workspaceID?: string; onClose(): void }) {
-  const { state, catalog } = props
+/** O anfitrião abre e publica o workspace; espera ele chegar no estado para selecionar a aba. */
+async function selectWhenPublished(workspaceID: string) {
+  for (let i = 0; i < 30; i++) {
+    const state = await window.duo.getState()
+    if (state.workspaces.some((w) => w.id === workspaceID)) return window.duo.selectWorkspace(workspaceID)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+}
+
+export function TeamSetup(props: {
+  state: AppState
+  catalog: Catalog
+  remoteCatalogs: Record<string, Catalog>
+  workspaceID?: string
+  onClose(): void
+}) {
+  const { state } = props
   const isNew = props.workspaceID === undefined
   const target = state.workspaces.find((w) => w.id === props.workspaceID)
 
+  /** "Onde": undefined = este computador. Num workspace existente, é o dele. */
+  const [chosenHost, setChosenHost] = useState<string>()
+  const hostID = target ? target.remote?.hostID : chosenHost
+  const host = state.remotes.find((r) => r.hostID === hostID)
+  const hostName = host?.hostName ?? target?.remote?.hostName ?? 'anfitrião'
+  const offline = !!hostID && !host?.connected
+  const connectedHosts = state.remotes.filter((r) => r.connected)
+  // Num anfitrião, papéis, equipes e contas são os de lá.
+  const catalog = hostID ? (props.remoteCatalogs[hostID] ?? EMPTY_CATALOG) : props.catalog
+  const accounts: Pick<AccountInfo, 'id' | 'name' | 'colorHex'>[] = hostID
+    ? state.remoteAccounts.filter((a) => a.hostID === hostID)
+    : state.accounts
+
   const [picked, setPicked] = useState<string>()
+  const [browsing, setBrowsing] = useState(false)
   const directory = target?.directory ?? picked
-  const openWorkspace = target ?? (directory ? state.workspaces.find((w) => samePath(w.directory, directory)) : undefined)
+  const openWorkspace =
+    target ??
+    (directory
+      ? state.workspaces.find(
+          (w) => w.remote?.hostID === hostID && (hostID ? w.directory === directory : samePath(w.directory, directory)),
+        )
+      : undefined)
 
   const [choice, setChoice] = useState<Choice>({ kind: 'template', id: STANDARD_ID })
   const [slots, setSlots] = useState<TeamSlot[]>([])
@@ -50,7 +90,7 @@ export function TeamSetup(props: { state: AppState; catalog: Catalog; workspaceI
 
   const defaultAccount = (roleID: string) => {
     const last = catalog.lastAccounts[roleID]
-    return state.accounts.some((a) => a.id === last) ? last : state.accounts[0]?.id
+    return accounts.some((a) => a.id === last) ? last : accounts[0]?.id
   }
   const roleInfo = (id: string) => [...catalog.roles, ...catalog.archivedInUse].find((r) => r.id === id)
   const orderOf = (id: string) => {
@@ -70,14 +110,30 @@ export function TeamSetup(props: { state: AppState; catalog: Catalog; workspaceI
     setSlots(next.kind === 'template' ? templateSlots(catalog.teams.find((t) => t.id === next.id)) : [])
   }
 
-  // A equipe padrão entra assim que o catálogo chega.
-  const started = useRef(false)
+  // A equipe padrão entra assim que o catálogo do lugar escolhido chega.
+  const started = useRef<string>(undefined)
   useEffect(() => {
-    if (started.current || catalog.teams.length === 0) return
-    started.current = true
+    const place = hostID ?? LOCAL
+    if (started.current === place || catalog.teams.length === 0) return
+    started.current = place
     select({ kind: 'template', id: STANDARD_ID })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [catalog])
+  }, [catalog, hostID])
+
+  /** Trocar de lugar descarta pasta, contas e composição, que são de cada máquina. */
+  const changePlace = (place: string) => {
+    const next = place === LOCAL ? undefined : place
+    if (next === hostID) return
+    started.current = undefined
+    setChosenHost(next)
+    setPicked(undefined)
+    setBrowsing(false)
+    setSingleAccount(undefined)
+    setSlots([])
+    setChoice({ kind: 'template', id: STANDARD_ID })
+    setSavingName(undefined)
+    setError(undefined)
+  }
 
   // Foco na tela, para o Esc e o Enter funcionarem (também ao voltar do editor).
   useEffect(() => {
@@ -114,7 +170,7 @@ export function TeamSetup(props: { state: AppState; catalog: Catalog; workspaceI
     try {
       await action()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(remoteErrorText(e))
     }
   }
 
@@ -129,7 +185,7 @@ export function TeamSetup(props: { state: AppState; catalog: Catalog; workspaceI
   }
 
   const single = choice.kind === 'single'
-  const canConfirm = !!directory && !busy && (single || slots.length > 0)
+  const canConfirm = !!directory && !busy && !offline && (single || slots.length > 0)
   const verb = openWorkspace ? 'Adicionar' : 'Abrir'
   const confirmTitle = busy ? 'Abrindo…' : single ? verb : `${verb} equipe (${slots.length})`
 
@@ -137,12 +193,18 @@ export function TeamSetup(props: { state: AppState; catalog: Catalog; workspaceI
     if (!canConfirm) return
     setBusy(true)
     void run(async () => {
-      await window.duo.openTeam({
+      const request = {
         directory,
         workspaceID: target?.id,
         slots: single ? [] : slots,
-        singleAccountID: singleAccount ?? state.accounts[0]?.id,
-      })
+        singleAccountID: singleAccount ?? accounts[0]?.id,
+      }
+      if (hostID) {
+        const id = await window.duo.remoteOpenTeam(hostID, request)
+        if (id) await selectWhenPublished(id)
+      } else {
+        await window.duo.openTeam(request)
+      }
       props.onClose()
     }).finally(() => setBusy(false))
   }
@@ -163,6 +225,7 @@ export function TeamSetup(props: { state: AppState; catalog: Catalog; workspaceI
     <header className="ts-header">
       <h1>{isNew ? 'Nova equipe' : 'Adicionar equipe'}</h1>
       {directory && <span>{folderName(directory)}</span>}
+      {hostID && <span>em {hostName}</span>}
     </header>
   )
 
@@ -189,9 +252,35 @@ export function TeamSetup(props: { state: AppState; catalog: Catalog; workspaceI
       <div className="screen-column">
         {header}
 
+        {isNew && (connectedHosts.length > 0 || hostID) && (
+          <div className="ts-where">
+            <SectionLabel text="Onde" />
+            <DuoMenuPicker
+              label="Onde"
+              width={240}
+              options={[
+                { value: LOCAL, label: 'Este computador' },
+                ...state.remotes
+                  .filter((r) => r.connected || r.hostID === hostID)
+                  .map((r) => ({ value: r.hostID, label: r.hostName, color: 'var(--duo-sky)', detail: r.connected ? 'remoto' : 'sem conexão' })),
+              ]}
+              selection={hostID ?? LOCAL}
+              onChange={changePlace}
+            />
+          </div>
+        )}
+        {offline && (
+          <p className="screen-error" role="alert">
+            Sem conexão com {hostName}. Veja Ajustes › Remoto ou espere a reconexão.
+          </p>
+        )}
+
         {isNew && (
           <section className="ts-folder-section">
-            <SectionHeader title="Pasta do projeto" subtitle="onde a equipe vai trabalhar" />
+            <SectionHeader
+              title="Pasta do projeto"
+              subtitle={hostID ? `uma pasta de ${hostName}` : 'onde a equipe vai trabalhar'}
+            />
             <div className="ts-folder">
               <DuoIcon
                 symbol={directory ? 'folder.fill' : 'folder.badge.plus'}
@@ -211,16 +300,35 @@ export function TeamSetup(props: { state: AppState; catalog: Catalog; workspaceI
                   <span>Nenhuma pasta escolhida.</span>
                 )}
               </div>
-              <DuoButton
-                kind={directory ? 'secondary' : 'primary'}
-                onClick={() => void run(async () => {
-                  const folder = await window.duo.chooseFolder()
-                  if (folder) setPicked(folder)
-                })}
-              >
-                {directory ? 'Trocar' : 'Selecionar pasta…'}
-              </DuoButton>
+              {(!hostID || (directory && !browsing)) && (
+                <DuoButton
+                  kind={directory ? 'secondary' : 'primary'}
+                  onClick={() => {
+                    if (hostID) setBrowsing(true)
+                    else
+                      void run(async () => {
+                        const folder = await window.duo.chooseFolder()
+                        if (folder) setPicked(folder)
+                      })
+                  }}
+                >
+                  {directory ? 'Trocar' : 'Selecionar pasta…'}
+                </DuoButton>
+              )}
             </div>
+            {hostID && !offline && (!directory || browsing) && (
+              <FolderBrowser
+                key={hostID}
+                hostID={hostID}
+                hostName={hostName}
+                initialPath={directory}
+                onPick={(path) => {
+                  setPicked(path)
+                  setBrowsing(false)
+                }}
+                onCancel={directory ? () => setBrowsing(false) : undefined}
+              />
+            )}
           </section>
         )}
 
@@ -240,7 +348,7 @@ export function TeamSetup(props: { state: AppState; catalog: Catalog; workspaceI
                   active={active}
                   onSelect={() => select({ kind: 'template', id: team.id })}
                   onRemove={
-                    BUILT_IN_IDS.includes(team.id)
+                    hostID || BUILT_IN_IDS.includes(team.id)
                       ? undefined
                       : () => void run(async () => {
                           await window.duo.teamRemove(team.id)
@@ -263,13 +371,17 @@ export function TeamSetup(props: { state: AppState; catalog: Catalog; workspaceI
               <section className="ts-section">
                 <SectionHeader title="Conta" subtitle="abre um Claude Code comum, sem papel" />
                 <div>
-                  <AccountPicker accounts={state.accounts} value={singleAccount ?? state.accounts[0]?.id} onChange={setSingleAccount} />
+                  <AccountPicker accounts={accounts} value={singleAccount ?? accounts[0]?.id} onChange={setSingleAccount} />
                 </div>
               </section>
             ) : (
               <>
                 <section className="ts-section">
-                  <SectionHeader title="Composição" subtitle="quantos membros de cada papel" />
+                  <SectionHeader
+                    title="Composição"
+                    subtitle={hostID ? `papéis de ${hostName}; para editar, use o Duo de lá` : 'quantos membros de cada papel'}
+                  />
+                  {hostID && catalog.roles.length === 0 && <p className="ts-note">Carregando os papéis do anfitrião…</p>}
                   <div className="ts-cards">
                     {catalog.roles.map((role) => (
                       <RoleCard
@@ -278,10 +390,10 @@ export function TeamSetup(props: { state: AppState; catalog: Catalog; workspaceI
                         count={slots.filter((s) => s.role === role.id).length}
                         onDecrement={() => removeAt(slots.map((s) => s.role).lastIndexOf(role.id))}
                         onIncrement={() => add(role)}
-                        onEdit={() => setEditing({ role, isNew: false })}
+                        onEdit={hostID ? undefined : () => setEditing({ role, isNew: false })}
                       />
                     ))}
-                    <button
+                    {!hostID && <button
                       type="button"
                       className="ts-new-card"
                       title="Criar um papel novo"
@@ -292,7 +404,7 @@ export function TeamSetup(props: { state: AppState; catalog: Catalog; workspaceI
                     >
                       <span>+</span>
                       <strong>Novo papel</strong>
-                    </button>
+                    </button>}
                   </div>
                 </section>
 
@@ -322,7 +434,7 @@ export function TeamSetup(props: { state: AppState; catalog: Catalog; workspaceI
                               <span>{role?.title ?? slot.role}</span>
                             </span>
                             <AccountPicker
-                              accounts={state.accounts}
+                              accounts={accounts}
                               value={slot.accountID}
                               onChange={(accountID) => patch(slot.id, { accountID })}
                             />
@@ -375,7 +487,7 @@ export function TeamSetup(props: { state: AppState; catalog: Catalog; workspaceI
         {error && <p className="screen-error" role="alert">{error}</p>}
 
         <footer className="ts-footer">
-          {!single &&
+          {!single && !hostID &&
             (savingName === undefined ? (
               <DuoButton kind="ghost" disabled={slots.length === 0} onClick={() => setSavingName('')}>
                 Salvar como template
@@ -432,7 +544,8 @@ function RoleCard(props: {
   count: number
   onDecrement(): void
   onIncrement(): void
-  onEdit(): void
+  /** Sem valor, o card não tem lápis. */
+  onEdit?: () => void
 }) {
   const { role, count } = props
   return (
@@ -452,14 +565,20 @@ function RoleCard(props: {
         onDecrement={props.onDecrement}
         onIncrement={props.onIncrement}
       />
-      <GlyphButton className="ts-card-edit" help={`Editar papel ${role.short}`} onClick={props.onEdit}>
-        ✎
-      </GlyphButton>
+      {props.onEdit && (
+        <GlyphButton className="ts-card-edit" help={`Editar papel ${role.short}`} onClick={props.onEdit}>
+          ✎
+        </GlyphButton>
+      )}
     </div>
   )
 }
 
-function AccountPicker(props: { accounts: AccountInfo[]; value?: string; onChange(id: string): void }) {
+function AccountPicker(props: {
+  accounts: Pick<AccountInfo, 'id' | 'name' | 'colorHex'>[]
+  value?: string
+  onChange(id: string): void
+}) {
   return (
     <DuoMenuPicker
       label="Conta"
