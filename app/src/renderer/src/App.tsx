@@ -11,7 +11,7 @@ import { type PaneDragHandlers, PaneGrid } from './layout/PaneGrid'
 import { LayoutPicker } from './layout/LayoutPicker'
 import { Settings } from './Settings'
 import { RolePicker, TeamSetup } from './TeamSetup'
-import { applyPtySize, fitTerminal, focusTerminal, pruneTerminals, terminalFor } from './terminals'
+import { applyPtySize, fitTerminal, focusTerminal, pruneTerminals, resyncTerminal, terminalFor } from './terminals'
 import { DuoIcon } from './ui'
 import { SwiftImport } from './SwiftImport'
 import { RemoteBadge } from './remote/status'
@@ -403,6 +403,17 @@ function WorkspaceView(props: {
   onZoom(id: string): void
 }) {
   const { state } = props
+  // Voltou a conexão com o anfitrião: os terminais precisam da tela atual e de reenviar o tamanho.
+  const connected = props.ws.remote?.connected
+  const wasConnected = useRef(connected)
+  useEffect(() => {
+    if (connected && wasConnected.current === false) {
+      for (const pane of props.ws.panes) if (pane.kind === 'claude') resyncTerminal(pane.id)
+    }
+    wasConnected.current = connected
+    // Só a mudança de conexão importa, não cada estado novo do workspace.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected])
   return (
     <PaneGrid
       ws={props.ws}

@@ -12,6 +12,10 @@ interface Entry {
   host: HTMLDivElement
   /** Saída que chegou antes do snapshot do main (já está nele). */
   pending: string[] | null
+  /** Número do último pedido de snapshot: só a resposta dele vale. */
+  sync: number
+  /** Redesenhando a tela a partir de um snapshot: o que o xterm responder agora não é digitação. */
+  replaying: boolean
   /** Texto que o Claude Code selecionou com o mouse (OSC 52), à espera de um Ctrl+C. */
   held?: string
   mouseDown: boolean
@@ -118,17 +122,49 @@ export function terminalFor(paneID: string): Entry {
   host.className = 'term-host'
   term.open(host)
   // O Claude Code manda BEL ao terminar; o Duo vai ter o próprio som.
-  term.onData((data) => window.duo.ptyInput(paneID, data))
-  entry = { term, fit, host, pending: [], mouseDown: false, lastMouseUp: 0 }
+  term.onData((data) => {
+    // Redesenhar a tela religa modos como o relatório de foco, e o xterm responde sozinho. Isso
+    // não pode ir ao PTY: contaria como digitação e mudaria quem manda no tamanho.
+    if (!entries.get(paneID)?.replaying) window.duo.ptyInput(paneID, data)
+  })
+  entry = { term, fit, host, pending: [], sync: 0, replaying: false, mouseDown: false, lastMouseUp: 0 }
   entries.set(paneID, entry)
   guardClipboard(paneID, entry)
-  const created = entry
   // O processo pode estar rodando há tempo (janela recarregada): começa da tela atual.
-  void window.duo.ptySnapshot(paneID).then((snapshot) => {
-    if (snapshot) created.term.write(snapshot)
-    created.pending = null
-  })
+  loadScreen(paneID, entry)
   return entry
+}
+
+/** Troca o conteúdo do xterm pela tela atual do PTY. */
+function loadScreen(paneID: string, entry: Entry): void {
+  const sync = ++entry.sync
+  entry.pending ??= []
+  void window.duo.ptySnapshot(paneID).then((snapshot) => {
+    if (sync !== entry.sync) return
+    const pending = entry.pending ?? []
+    entry.pending = null
+    if (snapshot) {
+      // Limpa na mesma fila de escrita, para não sobrar nada da tela anterior.
+      entry.replaying = true
+      entry.term.write(`\x1bc${snapshot}`, () => {
+        entry.replaying = false
+      })
+    } else {
+      // Sem snapshot, a saída que esperou não pode se perder.
+      for (const data of pending) entry.term.write(data)
+    }
+  })
+}
+
+/**
+ * Depois de uma reconexão com o anfitrião: o que saiu durante a queda não chegou aqui, e o
+ * anfitrião esqueceu o tamanho que esta tela tinha. Busca a tela de novo e reenvia o tamanho.
+ */
+export function resyncTerminal(paneID: string): void {
+  const entry = entries.get(paneID)
+  if (!entry) return
+  loadScreen(paneID, entry)
+  fitTerminal(paneID)
 }
 
 /** Fecha os terminais de painéis que não existem mais. */
