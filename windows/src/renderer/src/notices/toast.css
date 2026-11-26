@@ -1,0 +1,23 @@
+.duo-toast-stack {
+  position: absolute; right: 0; bottom: 0; z-index: 900; display: flex; flex-direction: column;
+  align-items: flex-end; gap: 6px; max-width: 100%; padding: 12px; pointer-events: none;
+}
+.duo-toast {
+  display: flex; align-items: center; gap: 7px; max-width: 100%; height: 26px; margin: 0; padding: 0 10px;
+  overflow: hidden; white-space: nowrap; flex: none; cursor: pointer; pointer-events: auto;
+  font-family: var(--duo-font-mono); font-size: 11px; color: var(--duo-soft);
+  background: color-mix(in srgb, #000 92%, transparent);
+  border: 1px solid var(--duo-pane-border); border-radius: var(--duo-radius-group);
+  box-shadow: 0 2px 16px rgb(0 0 0 / 0.5);
+  animation: duo-toast-in 0.2s ease-out;
+  transition: opacity 0.2s ease-out, transform 0.2s ease-out;
+}
+.duo-toast:is(:hover, [data-force='hover']) {
+  background: var(--duo-bar); border-color: color-mix(in srgb, var(--duo-toast) 50%, transparent);
+}
+.duo-toast-leaving { opacity: 0; transform: translateX(100%); pointer-events: none; }
+.duo-toast-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--duo-toast); }
+.duo-toast-name { font-weight: 700; color: var(--duo-text); }
+.duo-toast-detail { color: var(--duo-toast); }
+.duo-toast-workspace { font-size: 10px; color: var(--duo-dim); overflow: hidden; text-overflow: ellipsis; }
+@keyframes duo-toast-in { from { opacity: 0; transform: translateX(100%); } }
