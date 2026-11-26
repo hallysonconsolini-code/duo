@@ -1,16 +1,25 @@
 import { app } from 'electron'
+import { mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 /**
- * Pasta de dados do app. No Windows: %APPDATA%\Duo. Fora do Windows (só desenvolvimento)
- * usa "Duo Windows Dev" para não misturar com os workspaces do app Mac, que ficam em
- * ~/Library/Application Support/Duo. DUO_DATA_DIR sobrepõe os dois.
+ * Pasta de dados do app. No Windows: %APPDATA%\Duo. No Mac: ~/Library/Application Support/Duo Next,
+ * nunca a pasta "Duo", que é do app Swift enquanto os dois convivem. DUO_DATA_DIR sobrepõe os dois.
  */
 function appSupport(): string {
   if (process.env.DUO_DATA_DIR) return process.env.DUO_DATA_DIR
-  const name = process.platform === 'win32' ? 'Duo' : 'Duo Windows Dev'
+  const name = process.platform === 'win32' ? 'Duo' : 'Duo Next'
   return join(app.getPath('appData'), name)
+}
+
+// Fora do Windows, o perfil do Chromium (cookies, localStorage, partições do claude.ai, trava de
+// instância única) usaria por padrão a pasta com o nome do app, "Duo", que é a do app Swift.
+// Precisa rodar na carga do módulo, antes do app ficar pronto. --user-data-dir tem prioridade.
+if (process.platform !== 'win32' && !app.commandLine.hasSwitch('user-data-dir')) {
+  const dir = resolve(appSupport())
+  mkdirSync(dir, { recursive: true })
+  app.setPath('userData', dir)
 }
 
 export const Paths = {

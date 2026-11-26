@@ -11,7 +11,9 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "dist": "electron-vite build && electron-builder --win nsis --x64 --publish never"
+    "dist": "npm run dist:win",
+    "dist:win": "electron-vite build && electron-builder --win nsis --x64 --publish never",
+    "dist:mac": "node scripts/dev-deps.mjs && electron-vite build && electron-builder --config electron-builder.mac.yml --mac --publish never"
   },
   "dependencies": {
     "@xterm/addon-serialize": "0.14.0",

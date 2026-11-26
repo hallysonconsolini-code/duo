@@ -1,0 +1,20 @@
+# Alvo Mac (npm run dist:mac). O electron-builder não aceita productName por plataforma, então o
+# nome e o appId do Mac ficam neste arquivo. São diferentes dos do app Swift ("Duo",
+# local.duo.claude) para os dois ficarem instalados juntos durante a transição.
+extends: ./electron-builder.yml
+appId: io.duo.next
+productName: Duo Next
+mac:
+  # Somados à lista "files" do electron-builder.yml.
+  files:
+    - "!node_modules/node-pty/prebuilds/win32-*/**"
+  category: public.app-category.developer-tools
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  artifactName: Duo-Next-${version}-${arch}.${ext}
+  # Assinatura ad-hoc, sem certificado (mesma decisão do app Swift). Com null o app ficaria sem
+  # assinatura. O hardenedRuntime precisa ficar desligado na ad-hoc, senão o app não abre.
+  identity: "-"
+  hardenedRuntime: false
+  notarize: false
