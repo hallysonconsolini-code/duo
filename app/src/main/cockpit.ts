@@ -15,8 +15,8 @@ import { createWorktree } from './worktrees'
 import { type RoleID, buildTeamPrompt, isBuiltInRole } from '@shared/roles'
 import { type TeamSlot, slotFor } from '@shared/teams'
 import {
-  type AppState,
   type Catalog,
+  type LocalState,
   type NewMemberRequest,
   type NoticeEvent,
   type NoticePrefs,
@@ -99,12 +99,14 @@ export class Cockpit {
     this.host.stateChanged()
   }
 
-  state(): AppState {
+  state(): LocalState {
     const runtime: Record<string, PaneRuntime> = {}
     for (const [id, t] of this.terminals) {
       const mismatch = t.modelMismatch
       runtime[id] = {
         status: t.status,
+        cols: t.size.cols,
+        rows: t.size.rows,
         title: t.title,
         requestedModel: t.requestedModel,
         actualModel: t.actualModel,
@@ -177,11 +179,12 @@ export class Cockpit {
     this.changed()
   }
 
-  async closeWorkspace(id: string): Promise<void> {
+  /** `confirm` false: quem pediu já confirmou (ex.: o cliente remoto, na tela dele). */
+  async closeWorkspace(id: string, confirm = true): Promise<void> {
     const ws = this.workspaces.workspaces.find((w) => w.id === id)
     if (!ws) return
     const running = ws.panes.filter((p) => this.terminals.get(p.id) && this.terminals.get(p.id)!.status !== 'exited')
-    if (running.length > 0) {
+    if (confirm && running.length > 0) {
       const ok = await this.host.confirm(`Fechar o workspace “${ws.name}”?`, `${running.length} Claude Code será(ão) encerrado(s).`)
       if (!ok) return
     }

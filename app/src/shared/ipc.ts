@@ -1,6 +1,7 @@
 import type { Role, RoleID } from './roles'
 import type { TeamSlot, TeamTemplate } from './teams'
 import type { Edge } from './layout'
+import type { HostConfigPatch, HostInterface, RemoteDirListing, RemoteProbe } from './remote'
 import type { Account, AppState, NoticeEvent, NoticePrefs, SplitNode, Catalog, NewMemberRequest, OpenTeamRequest } from './types'
 
 /** Canais de IPC entre main e renderer. */
@@ -53,6 +54,18 @@ export const IPC = {
   checkForUpdates: 'duo:check-for-updates',
   installUpdate: 'duo:install-update',
   getNoticePrefs: 'duo:get-notice-prefs',
+  hostInterfaces: 'duo:host-interfaces',
+  hostSetConfig: 'duo:host-set-config',
+  hostStartPairing: 'duo:host-start-pairing',
+  hostCancelPairing: 'duo:host-cancel-pairing',
+  hostRevoke: 'duo:host-revoke',
+  remoteProbe: 'duo:remote-probe',
+  remotePair: 'duo:remote-pair',
+  remoteRemove: 'duo:remote-remove',
+  remoteReconnect: 'duo:remote-reconnect',
+  remoteListDir: 'duo:remote-list-dir',
+  remoteOpenTeam: 'duo:remote-open-team',
+  remoteCatalog: 'duo:remote-catalog',
   openConfigDir: 'duo:open-config-dir',
   clipboardRead: 'duo:clipboard-read',
   clipboardWrite: 'duo:clipboard-write',
@@ -161,6 +174,31 @@ export interface DuoAPI {
   clipboardWriteText(text: string): Promise<void>
   /** A área de transferência tem imagem e nenhum texto (o Claude Code lê a imagem sozinho). */
   clipboardHasOnlyImage(): Promise<boolean>
+
+  // Duo remoto: anfitrião (o estado vem em AppState.host)
+  /** Interfaces onde o anfitrião pode escutar (loopback, LAN, Tailscale, todas). */
+  hostInterfaces(): Promise<HostInterface[]>
+  /** Liga/desliga e escolhe endereço, porta e nome. Ligar sem endereço dá erro no estado. */
+  hostSetConfig(patch: HostConfigPatch): Promise<void>
+  /** Código de 6 dígitos por 5 minutos (também em AppState.host.pairing). */
+  hostStartPairing(): Promise<{ code: string; expiresAt: string } | undefined>
+  hostCancelPairing(): Promise<void>
+  /** Remove um dispositivo pareado e derruba a conexão dele. */
+  hostRevoke(deviceID: string): Promise<void>
+
+  // Duo remoto: cliente (anfitriões em AppState.remotes; workspaces deles em AppState.workspaces com `remote`)
+  /** Lê a impressão digital do anfitrião para o usuário conferir antes de parear. */
+  remoteProbe(address: string): Promise<RemoteProbe>
+  /** Pareia com o código; só segue se o certificado for o `fingerprint` conferido. Devolve o hostID. */
+  remotePair(address: string, code: string, fingerprint: string): Promise<string>
+  remoteRemove(hostID: string): Promise<void>
+  remoteReconnect(hostID: string): Promise<void>
+  /** Navegador de pastas do anfitrião. Sem `path`, começa na pasta do usuário de lá. */
+  remoteListDir(hostID: string, path?: string): Promise<RemoteDirListing>
+  /** Abre equipe numa pasta do anfitrião (contas e papéis são os de lá: ver remoteCatalog). */
+  remoteOpenTeam(hostID: string, request: OpenTeamRequest): Promise<string | undefined>
+  /** Papéis, equipes e layouts do anfitrião. */
+  remoteCatalog(hostID: string): Promise<Catalog | undefined>
 
   // Atualização
   /** Procura versão nova; `interactive` mostra o resultado em diálogo. */

@@ -5,11 +5,14 @@ import { effectiveConfigDir } from './stores'
 import { Updater } from './updater'
 import { clearWebData, cleanUserAgent, setUpWebPanes } from './web'
 import { Cockpit } from './cockpit'
+import { RemoteClients } from './remote/client'
+import { RemoteHost, hostInterfaces } from './remote/host'
+import type { HostConfigPatch } from '@shared/remote'
 import { type AccountPatch, IPC, type UICommand } from '@shared/ipc'
 import type { Edge } from '@shared/layout'
 import type { Role } from '@shared/roles'
 import type { TeamSlot } from '@shared/teams'
-import type { AppState, NewMemberRequest, NoticePrefs, OpenTeamRequest } from '@shared/types'
+import type { AppState, NewMemberRequest, NoticePrefs, OpenTeamRequest, SplitNode } from '@shared/types'
 
 let win: BrowserWindow | undefined
 let stateTimer: NodeJS.Timeout | undefined
@@ -26,21 +29,22 @@ const cockpit = new Cockpit({
       stateTimer = undefined
       win?.webContents.send(IPC.state, fullState())
     }, 30)
+    remoteHost?.scheduleState()
   },
   layoutChanged() {
     if (menuTimer) return
     menuTimer = setTimeout(() => {
       menuTimer = undefined
-      // UA sem "Electron/…": o claude.ai e o login do Google tratam como Chrome comum.
-    app.userAgentFallback = cleanUserAgent(app.userAgentFallback)
-    buildMenu()
+      buildMenu()
     }, 50)
   },
   catalogChanged() {
     win?.webContents.send(IPC.catalog, cockpit.catalog())
+    remoteHost?.scheduleState()
   },
   notice(event) {
     win?.webContents.send(IPC.notice, event)
+    remoteHost?.notice(event)
   },
   playSound(id, volume) {
     win?.webContents.send(IPC.playSound, id, volume)
@@ -67,6 +71,7 @@ const cockpit = new Cockpit({
   },
   ptyData(paneID, data) {
     win?.webContents.send(IPC.ptyData, paneID, data)
+    remoteHost?.ptyOut(paneID, data)
   },
   async confirm(message, detail) {
     const options = { type: 'question' as const, message, detail, buttons: ['Fechar', 'Cancelar'], defaultId: 0, cancelId: 1 }
@@ -80,8 +85,33 @@ const updater = new Updater(
   () => cockpit.terminateAll(),
 )
 
+/** Modo anfitrião: publica os painéis deste Duo para clientes pareados (desligado por padrão). */
+const remoteHost: RemoteHost = new RemoteHost(cockpit, () => cockpit.host.stateChanged())
+
+/** Modo cliente: anfitriões pareados; os workspaces deles entram no estado marcados com `remote`. */
+const remotes = new RemoteClients({
+  changed: () => cockpit.host.stateChanged(),
+  ptyData: (paneID, data) => win?.webContents.send(IPC.ptyData, paneID, data),
+  notice: (event) => win?.webContents.send(IPC.notice, event),
+})
+
 function fullState(): AppState {
-  return { ...cockpit.state(), update: updater.info }
+  const local = cockpit.state()
+  const merged = remotes.merged()
+  return {
+    ...local,
+    workspaces: [...local.workspaces, ...merged.workspaces],
+    runtime: { ...local.runtime, ...merged.runtime },
+    remoteAccounts: merged.accounts,
+    host: remoteHost.status(),
+    remotes: remotes.status(),
+    update: updater.info,
+  }
+}
+
+/** Confirma na tela deste Duo uma ação que encerra Claude Code em outra máquina. */
+async function confirmRemote(message: string, detail: string): Promise<boolean> {
+  return cockpit.host.confirm(message, detail)
 }
 
 function createWindow(): void {
@@ -129,7 +159,7 @@ const sendUI = (command: UICommand) => win?.webContents.send(IPC.uiCommand, comm
  */
 function buildMenu(): void {
   const isMac = process.platform === 'darwin'
-  const hasWorkspace = !!cockpit.workspaces.selected
+  const hasWorkspace = !!cockpit.workspaces.selected || !!remotes.hostOf(cockpit.workspaces.selectedID)
   const current = cockpit.currentTemplateID()
   const layoutItems: MenuItemConstructorOptions[] = [
     ...cockpit.layouts.all.map(
@@ -138,12 +168,12 @@ function buildMenu(): void {
         type: 'checkbox',
         checked: t.id === current,
         enabled: hasWorkspace,
-        click: () => cockpit.applyTemplate(undefined, t.id),
+        click: () => void applyLayout(undefined, t.id),
       }),
     ),
     { type: 'separator' },
-    { label: 'Equilibrar zonas', enabled: hasWorkspace, click: () => cockpit.balanceZones() },
-    { label: 'Remover zonas vazias', enabled: cockpit.hasEmptyZone(), click: () => cockpit.removeEmptyZones() },
+    { label: 'Equilibrar zonas', enabled: hasWorkspace, click: () => void balanceLayout() },
+    { label: 'Remover zonas vazias', enabled: cockpit.hasEmptyZone() || !!remotes.hostOf(cockpit.workspaces.selectedID), click: () => void removeEmptyLayout() },
     { type: 'separator' },
     { label: 'Salvar layout atual como modelo…', enabled: hasWorkspace, click: () => sendUI('saveLayout') },
   ]
@@ -179,6 +209,26 @@ function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
+// Operações de layout que valem para workspace local ou remoto (IPC e menu).
+function applyLayout(ws: string | undefined, templateID: string) {
+  const id = ws ?? cockpit.workspaces.selectedID
+  const host = remotes.hostOf(id)
+  if (host && id) return remotes.request(host, 'layoutApply', id, templateID)
+  return cockpit.applyTemplate(ws, templateID)
+}
+function balanceLayout(ws?: string) {
+  const id = ws ?? cockpit.workspaces.selectedID
+  const host = remotes.hostOf(id)
+  if (host && id) return remotes.request(host, 'layoutBalance', id)
+  return cockpit.balanceZones(ws)
+}
+function removeEmptyLayout(ws?: string) {
+  const id = ws ?? cockpit.workspaces.selectedID
+  const host = remotes.hostOf(id)
+  if (host && id) return remotes.request(host, 'layoutRemoveEmpty', id)
+  return cockpit.removeEmptyZones(ws)
+}
+
 async function chooseFolder(): Promise<string | undefined> {
   const options = {
     title: 'Pasta do projeto',
@@ -211,11 +261,23 @@ function registerIPC(): void {
   ipcMain.handle(IPC.clipboardOnlyImage, async () => !(await clipboard.readText()) && (await clipboard.has('image/png')))
   ipcMain.handle(IPC.checkForUpdates, (_e, interactive: boolean) => updater.check(!!interactive))
   ipcMain.handle(IPC.installUpdate, () => updater.prompt())
-  ipcMain.on(IPC.ptyInput, (_e, paneID: string, data: string) => cockpit.terminals.get(paneID)?.input(data))
-  ipcMain.on(IPC.ptyResize, (_e, paneID: string, cols: number, rows: number) =>
-    cockpit.terminals.get(paneID)?.resize(cols, rows),
-  )
-  ipcMain.handle(IPC.ptySnapshot, (_e, paneID: string) => cockpit.terminals.get(paneID)?.snapshot() ?? '')
+  // Painéis de outra máquina vão pela conexão remota; os locais, direto.
+  ipcMain.on(IPC.ptyInput, (_e, paneID: string, data: string) => {
+    const term = cockpit.terminals.get(paneID)
+    if (term) term.input(data)
+    else remotes.input(paneID, data)
+  })
+  ipcMain.on(IPC.ptyResize, (_e, paneID: string, cols: number, rows: number) => {
+    const term = cockpit.terminals.get(paneID)
+    if (term) term.setSize('local', cols, rows)
+    else remotes.size(paneID, cols, rows)
+  })
+  ipcMain.handle(IPC.ptySnapshot, async (_e, paneID: string) => {
+    const term = cockpit.terminals.get(paneID)
+    if (term) return term.snapshot()
+    const host = remotes.hostOf(paneID)
+    return host ? remotes.request(host, 'ptyScreen', paneID).catch(() => '') : ''
+  })
   ipcMain.handle(IPC.getCatalog, () => cockpit.catalog())
   ipcMain.handle(IPC.chooseFolder, () => chooseFolder())
   ipcMain.handle(IPC.openWorkspace, async () => {
@@ -223,8 +285,15 @@ function registerIPC(): void {
     if (folder) cockpit.openWorkspace(folder)
   })
   ipcMain.handle(IPC.openTeam, (_e, request: OpenTeamRequest) => cockpit.openTeam(request))
-  ipcMain.handle(IPC.newMember, (_e, request: NewMemberRequest) => cockpit.newMember(request))
-  ipcMain.handle(IPC.chooseRole, (_e, paneID: string, roleID: string | null) => cockpit.chooseRole(paneID, roleID))
+  ipcMain.handle(IPC.newMember, (_e, request: NewMemberRequest) => {
+    const host = remotes.hostOf(request.workspaceID)
+    if (host) return remotes.request(host, 'newMember', request.workspaceID, !!request.otherAccount, request.focusedPaneID)
+    return cockpit.newMember(request)
+  })
+  ipcMain.handle(IPC.chooseRole, (_e, paneID: string, roleID: string | null) => {
+    const host = remotes.hostOf(paneID)
+    return host ? remotes.request(host, 'chooseRole', paneID, roleID) : cockpit.chooseRole(paneID, roleID)
+  })
 
   ipcMain.handle(IPC.accountCreate, () => {
     const account = cockpit.accounts.create()
@@ -247,26 +316,80 @@ function registerIPC(): void {
   ipcMain.handle(IPC.roleRestore, (_e, id: string) => roleChanged(cockpit.roles.restore(id)))
   ipcMain.handle(IPC.roleArchive, (_e, id: string) => roleChanged(cockpit.roles.archive(id)))
   ipcMain.handle(IPC.teamSave, (_e, name: string, slots: TeamSlot[]) => roleChanged(cockpit.teams.saveTemplate(name, slots)))
-  ipcMain.handle(IPC.layoutApply, (_e, ws: string, id: string) => cockpit.applyTemplate(ws, id))
-  ipcMain.handle(IPC.layoutBalance, (_e, ws: string) => cockpit.balanceZones(ws))
-  ipcMain.handle(IPC.layoutRemoveEmpty, (_e, ws: string) => cockpit.removeEmptyZones(ws))
-  ipcMain.handle(IPC.layoutSetZones, (_e, ws: string, zones: unknown) => cockpit.setZones(ws, zones))
+  ipcMain.handle(IPC.layoutApply, (_e, ws: string, id: string) => applyLayout(ws, id))
+  ipcMain.handle(IPC.layoutBalance, (_e, ws: string) => balanceLayout(ws))
+  ipcMain.handle(IPC.layoutRemoveEmpty, (_e, ws: string) => removeEmptyLayout(ws))
+  ipcMain.handle(IPC.layoutSetZones, (_e, ws: string, zones: SplitNode) => {
+    const host = remotes.hostOf(ws)
+    return host ? remotes.request(host, 'layoutSetZones', ws, zones) : cockpit.setZones(ws, zones)
+  })
   ipcMain.handle(IPC.layoutSave, (_e, ws: string, name: string) => cockpit.saveLayout(ws, String(name ?? '')))
   ipcMain.handle(IPC.layoutRemove, (_e, id: string) => cockpit.removeLayout(id))
-  ipcMain.handle(IPC.paneMoveToZone, (_e, pane: string, zone: string) => cockpit.movePaneToZone(pane, zone))
-  ipcMain.handle(IPC.paneMoveToNewZone, (_e, pane: string, edge: Edge, target: string) => {
-    if (['left', 'right', 'top', 'bottom'].includes(edge)) cockpit.movePaneToNewZone(pane, edge, target)
+  ipcMain.handle(IPC.paneMoveToZone, (_e, pane: string, zone: string) => {
+    const host = remotes.hostOf(pane)
+    return host ? remotes.request(host, 'paneMoveToZone', pane, zone) : cockpit.movePaneToZone(pane, zone)
   })
-  ipcMain.handle(IPC.paneSwap, (_e, a: string, b: string) => cockpit.swapPanes(a, b))
+  ipcMain.handle(IPC.paneMoveToNewZone, (_e, pane: string, edge: Edge, target: string) => {
+    if (!['left', 'right', 'top', 'bottom'].includes(edge)) return
+    const host = remotes.hostOf(pane)
+    return host ? remotes.request(host, 'paneMoveToNewZone', pane, edge, target) : cockpit.movePaneToNewZone(pane, edge, target)
+  })
+  ipcMain.handle(IPC.paneSwap, (_e, a: string, b: string) => {
+    const host = remotes.hostOf(a)
+    return host ? remotes.request(host, 'paneSwap', a, b) : cockpit.swapPanes(a, b)
+  })
   ipcMain.handle(IPC.setSidebarVisible, (_e, visible: boolean) => cockpit.setSidebarVisible(!!visible))
   ipcMain.handle(IPC.teamRemove, (_e, id: string) => roleChanged(cockpit.teams.remove(id)))
-  ipcMain.handle(IPC.closeWorkspace, (_e, id: string) => cockpit.closeWorkspace(id))
-  ipcMain.handle(IPC.selectWorkspace, (_e, id: string) => cockpit.selectWorkspace(id))
+  ipcMain.handle(IPC.closeWorkspace, async (_e, id: string) => {
+    const host = remotes.hostOf(id)
+    if (!host) return cockpit.closeWorkspace(id)
+    const ws = remotes.merged().workspaces.find((w) => w.id === id)
+    const ok = await confirmRemote(
+      `Fechar o workspace “${ws?.name ?? ''}” em ${ws?.remote?.hostName ?? 'outra máquina'}?`,
+      'Os Claude Code dele serão encerrados na outra máquina.',
+    )
+    if (ok) await remotes.request(host, 'closeWorkspace', id)
+  })
+  ipcMain.handle(IPC.selectWorkspace, (_e, id: string) => {
+    // A aba selecionada é deste Duo: escolher um workspace remoto não muda nada no anfitrião.
+    if (!remotes.hostOf(id)) return cockpit.selectWorkspace(id)
+    cockpit.workspaces.selectedID = id
+    cockpit.workspaces.save()
+    cockpit.host.stateChanged()
+  })
   ipcMain.handle(IPC.addPane, (_e, workspaceID: string, accountID?: string) => {
+    const host = remotes.hostOf(workspaceID)
+    if (host) return remotes.request(host, 'addPane', workspaceID, accountID)
     cockpit.addPane('claude', accountID, workspaceID)
   })
-  ipcMain.handle(IPC.closePane, (_e, paneID: string) => cockpit.closePane(paneID))
-  ipcMain.handle(IPC.restartPane, (_e, paneID: string, resume: boolean) => cockpit.restartPane(paneID, resume))
+  ipcMain.handle(IPC.closePane, async (_e, paneID: string) => {
+    const host = remotes.hostOf(paneID)
+    if (!host) return cockpit.closePane(paneID)
+    const ok = await confirmRemote('Fechar este painel?', 'O Claude Code dele será encerrado na outra máquina.')
+    if (ok) await remotes.request(host, 'closePane', paneID)
+  })
+  ipcMain.handle(IPC.restartPane, (_e, paneID: string, resume: boolean) => {
+    const host = remotes.hostOf(paneID)
+    return host ? remotes.request(host, 'restartPane', paneID, !!resume) : cockpit.restartPane(paneID, resume)
+  })
+
+  // Modo anfitrião (Ajustes)
+  ipcMain.handle(IPC.hostInterfaces, () => hostInterfaces())
+  ipcMain.handle(IPC.hostSetConfig, (_e, patch: HostConfigPatch) => remoteHost.setConfig(patch ?? {}))
+  ipcMain.handle(IPC.hostStartPairing, () => remoteHost.startPairing())
+  ipcMain.handle(IPC.hostCancelPairing, () => remoteHost.cancelPairing())
+  ipcMain.handle(IPC.hostRevoke, (_e, deviceID: string) => remoteHost.revoke(String(deviceID)))
+
+  // Modo cliente
+  ipcMain.handle(IPC.remoteProbe, (_e, address: string) => remotes.probe(String(address)))
+  ipcMain.handle(IPC.remotePair, (_e, address: string, code: string, fingerprint: string) =>
+    remotes.pair(String(address), String(code), String(fingerprint)),
+  )
+  ipcMain.handle(IPC.remoteRemove, (_e, hostID: string) => remotes.remove(hostID))
+  ipcMain.handle(IPC.remoteReconnect, (_e, hostID: string) => remotes.reconnect(hostID))
+  ipcMain.handle(IPC.remoteListDir, (_e, hostID: string, path?: string) => remotes.request(hostID, 'listDir', path))
+  ipcMain.handle(IPC.remoteOpenTeam, (_e, hostID: string, request: OpenTeamRequest) => remotes.request(hostID, 'openTeam', request))
+  ipcMain.handle(IPC.remoteCatalog, (_e, hostID: string) => remotes.catalog(hostID))
 }
 
 // Variáveis de depuração não valem no app empacotado (DUO_DATA_DIR continua valendo).
@@ -303,10 +426,17 @@ if (!app.requestSingleInstanceLock()) {
     } catch (error) {
       console.error('Duo: ponte não iniciou:', error)
     }
+    // Duo remoto: anfitrião só se ligado nos Ajustes; clientes conectam aos anfitriões salvos.
+    await remoteHost.start()
+    remotes.start()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })
   })
-  app.on('before-quit', () => cockpit.terminateAll())
+  app.on('before-quit', () => {
+    remotes.stopAll()
+    void remoteHost.stop()
+    cockpit.terminateAll()
+  })
   app.on('window-all-closed', () => app.quit())
 }

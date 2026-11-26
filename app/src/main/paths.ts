@@ -48,6 +48,20 @@ export const Paths = {
   get teamAccountsFile() {
     return join(appSupport(), 'team-accounts.json')
   },
+  /** Modo anfitrião: configuração e dispositivos pareados (só o hash dos tokens). */
+  get hostFile() {
+    return join(appSupport(), 'host.json')
+  },
+  get hostKeyFile() {
+    return join(appSupport(), 'host-key.pem')
+  },
+  get hostCertFile() {
+    return join(appSupport(), 'host-cert.pem')
+  },
+  /** Modo cliente: anfitriões pareados (token e impressão digital fixada). */
+  get remotesFile() {
+    return join(appSupport(), 'remotes.json')
+  },
   get prefsFile() {
     return join(appSupport(), 'prefs.json')
   },

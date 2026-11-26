@@ -11,8 +11,9 @@ import { type PaneDragHandlers, PaneGrid } from './layout/PaneGrid'
 import { LayoutPicker } from './layout/LayoutPicker'
 import { Settings } from './Settings'
 import { RolePicker, TeamSetup } from './TeamSetup'
-import { fitTerminal, focusTerminal, pruneTerminals, terminalFor } from './terminals'
+import { applyPtySize, fitTerminal, focusTerminal, pruneTerminals, terminalFor } from './terminals'
 import { DuoIcon } from './ui'
+import { RemoteScreen } from './RemoteScreen'
 import { UiGallery } from './ui/UiGallery'
 
 const empty: AppState = {
@@ -23,6 +24,14 @@ const empty: AppState = {
   sidebarVisible: true,
   version: '',
   noticePrefs: DEFAULT_NOTICE_PREFS as NoticePrefs,
+  remoteAccounts: [],
+  host: { enabled: false, port: 0, name: '', listening: false, devices: [] },
+  remotes: [],
+}
+
+/** Conta de um painel: deste Duo ou de um anfitrião remoto. */
+function accountOf(state: AppState, id: string): { name: string; colorHex: string; webStoreID?: string } | undefined {
+  return state.accounts.find((a) => a.id === id) ?? state.remoteAccounts.find((a) => a.id === id)
 }
 const emptyCatalog: Catalog = { roles: [], archivedInUse: [], teams: [], lastAccounts: {}, layouts: [] }
 
@@ -37,6 +46,7 @@ export function App() {
   const [focused, setFocused] = useState<string>()
   const [setup, setSetup] = useState<Setup>()
   const [settings, setSettings] = useState(false)
+  const [remoteOpen, setRemoteOpen] = useState(false)
   // Abrir a tela de equipe fecha os Ajustes.
   useEffect(() => { if (setup) setSettings(false) }, [setup])
   /** Contadores de pedidos do menu do app para o botão de layout. */
@@ -56,6 +66,7 @@ export function App() {
     if (!ws) return
     setSetup(undefined)
     setSettings(false)
+    setRemoteOpen(false)
     if (live.current.zoomed && live.current.zoomed !== paneID) setZoomed(undefined)
     if (live.current.state.selectedID !== ws.id) void window.duo.selectWorkspace(ws.id)
     setFocused(paneID)
@@ -135,7 +146,7 @@ export function App() {
   const selected = state.workspaces.find((w) => w.id === state.selectedID)
   const mod = isMac() ? '⌘' : 'Ctrl+'
   /** Nova equipe ou Ajustes ocupando a área central no lugar dos painéis. */
-  const screenOpen = !!setup || settings
+  const screenOpen = !!setup || settings || remoteOpen
 
   return (
     <div className="app">
@@ -179,11 +190,17 @@ export function App() {
             onClick={() => {
               setSetup(undefined)
               setSettings(false)
+              setRemoteOpen(false)
               void window.duo.selectWorkspace(ws.id)
             }}
             title={ws.directory}
           >
             <span>{ws.name}</span>
+            {ws.remote && (
+              <span className={`tab-host${ws.remote.connected ? '' : ' tab-host-off'}`} title={ws.remote.connected ? 'conectado' : 'sem conexão'}>
+                {ws.remote.hostName}
+              </span>
+            )}
             <button
               className="tab-close"
               title="Fechar workspace"
@@ -204,16 +221,29 @@ export function App() {
           className="ghost"
           onClick={() => {
             setSetup(undefined)
+            setRemoteOpen(false)
             setSettings(true)
           }}
         >
           Ajustes
         </button>
+        <button
+          className="ghost"
+          onClick={() => {
+            setSetup(undefined)
+            setSettings(false)
+            setRemoteOpen(true)
+          }}
+        >
+          Remoto
+        </button>
         {selected && !screenOpen && (
           <>
-            <button className="ghost" onClick={() => setSetup({ workspaceID: selected.id })}>
-              + Equipe aqui
-            </button>
+            {!selected.remote && (
+              <button className="ghost" onClick={() => setSetup({ workspaceID: selected.id })}>
+                + Equipe aqui
+              </button>
+            )}
             <button className="ghost" onClick={() => void window.duo.newMember({ workspaceID: selected.id, focusedPaneID: focused })}>
               + Membro
             </button>
@@ -245,6 +275,7 @@ export function App() {
           {state.ready && setup && (
             <TeamSetup state={state} catalog={catalog} workspaceID={setup.workspaceID} onClose={() => setSetup(undefined)} />
           )}
+          {state.ready && remoteOpen && <RemoteScreen state={state} onClose={() => setRemoteOpen(false)} />}
           {state.ready && settings && !setup && <Settings state={state} onClose={() => setSettings(false)} />}
           {state.ready && !screenOpen && !selected && (
             <div className="empty">
@@ -283,7 +314,7 @@ function Sidebar(props: { state: AppState; catalog: Catalog; ws?: Workspace; foc
         {props.ws?.panes.map((pane, i) => {
           const status = props.state.runtime[pane.id]?.status ?? 'starting'
           const role = pane.role ? roles.find((r) => r.id === pane.role) : undefined
-          const account = props.state.accounts.find((a) => a.id === pane.accountID)
+          const account = accountOf(props.state, pane.accountID)
           return (
             <div
               key={pane.id}
@@ -375,11 +406,11 @@ function WorkspaceView(props: {
           drag={drag}
           zoomed={props.zoomed === pane.id}
           onZoom={() => props.onZoom(pane.id)}
-          webStoreID={state.accounts.find((a) => a.id === pane.accountID)?.webStoreID}
+          webStoreID={accountOf(state, pane.accountID)?.webStoreID}
           runtime={state.runtime[pane.id]}
           catalog={props.catalog}
-          accountName={state.accounts.find((a) => a.id === pane.accountID)?.name ?? '?'}
-          accountColor={state.accounts.find((a) => a.id === pane.accountID)?.colorHex ?? '#B6B7C0'}
+          accountName={accountOf(state, pane.accountID)?.name ?? '?'}
+          accountColor={accountOf(state, pane.accountID)?.colorHex ?? '#B6B7C0'}
           focused={props.focused === pane.id}
           onFocus={() => props.onFocus(pane.id)}
         />
@@ -446,6 +477,8 @@ function PaneView(props: {
   useEffect(() => {
     if (props.focused) focusTerminal(pane.id)
   }, [props.focused, pane.id])
+
+  useEffect(() => applyPtySize(pane.id, runtime?.cols, runtime?.rows), [pane.id, runtime?.cols, runtime?.rows])
 
   const status = runtime?.status ?? 'starting'
   const role = pane.role
