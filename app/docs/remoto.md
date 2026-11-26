@@ -31,7 +31,7 @@ Cliente → anfitrião:
 | Mensagem | O que é |
 | --- | --- |
 | `hello` / `pair` | Primeira mensagem (token ou código). |
-| `req {id, m, a}` | Pedido. `m` é um destes, e o anfitrião recusa qualquer outro: `openTeam`, `newMember`, `chooseRole`, `addPane`, `closePane`, `restartPane`, `closeWorkspace`, `layoutApply`, `layoutBalance`, `layoutRemoveEmpty`, `layoutSetZones`, `paneMoveToZone`, `paneMoveToNewZone`, `paneSwap`, `listDir`, `ptyScreen`. |
+| `req {id, m, a}` | Pedido. `m` é um destes, e o anfitrião recusa qualquer outro: `openTeam`, `newMember`, `chooseRole`, `addPane`, `closePane`, `restartPane`, `closeWorkspace`, `layoutApply`, `layoutBalance`, `layoutRemoveEmpty`, `layoutSetZones`, `paneMoveToZone`, `paneMoveToNewZone`, `paneSwap`, `layoutSave`, `layoutRemove`, `listDir`, `ptyScreen`. |
 | `in {p, d}` | Teclas num painel. |
 | `size {p, cols, rows}` | Tamanho que esta tela tem para o painel. |
 
@@ -40,10 +40,12 @@ Anfitrião → cliente:
 | Mensagem | O que é |
 | --- | --- |
 | `welcome` | Autenticado. Logo depois vem um `state`. |
-| `state {s}` | Snapshot inteiro: workspaces, estado vivo de cada painel (status, título, modelo, tamanho do PTY), contas (nome e cor), catálogo (papéis, equipes, layouts) e nome da máquina. Vai a cada mudança, agrupado em 50ms. É pequeno, então substitui o anterior em vez de usar diffs. |
+| `state {s}` | Snapshot inteiro: workspaces, estado vivo de cada painel (status, título, modelo, tamanho do PTY), contas (nome e cor) e nome da máquina. Vai a cada mudança, agrupado em 50ms. É pequeno, então substitui o anterior em vez de usar diffs. |
+| `catalog {c}` | Papéis, equipes e layouts do anfitrião: logo depois do `welcome` e a cada mudança. No renderer, `onRemoteCatalog`. |
 | `out {p, d}` | Saída do terminal de cada painel, incremental, para todos os clientes. |
 | `res {id, ok, r \| e}` | Resposta de um `req`. |
-| `notice {n}` | "Painel terminou" (o cliente mostra o aviso). |
+| `notice {n}` | "Painel terminou". Vai sempre; o cliente mostra conforme as preferências dele. |
+| `teamDone {e}` | "Equipe terminou". O cliente toca o som e manda a notificação pela mesma regra e com as preferências dele. |
 | `bye {reason}` | Motivo antes de fechar. |
 
 - **Tela inicial:** o cliente pede `ptyScreen`, e o anfitrião devolve a tela do xterm headless serializada. A saída que chega antes da resposta já está nela e é descartada, porque mensagens na mesma conexão chegam em ordem.
@@ -57,6 +59,9 @@ Cada tela (a janela do anfitrião e cada conexão de cliente) informa o tamanho 
 As outras telas desenham o terminal no tamanho real do PTY (`runtime.cols/rows` no estado), cortado ou com sobra. Digitar numa tela a torna dona, e o terminal se ajusta a ela.
 
 ## No cliente
+- Estado de cada anfitrião em `RemoteHostStatus.state`: `connected`, `reconnecting` (tenta de novo sozinho), `revoked` (token recusado), `certChanged` (certificado diferente do fixado; pareie de novo) ou `error`.
+- `openTeam` vindo de um cliente não muda a aba selecionada no anfitrião.
+- Modelos de layout salvos ou apagados num workspace remoto ficam no anfitrião.
 - Os workspaces do anfitrião entram no `AppState.workspaces` com `remote: {hostID, hostName, connected}`. A aba mostra o nome da máquina, riscado quando cai a conexão.
 - O estado vivo entra em `runtime`, e as contas do anfitrião em `remoteAccounts`.
 - A aba selecionada é de cada máquina: escolher um workspace remoto não muda nada no anfitrião.

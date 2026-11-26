@@ -75,6 +75,7 @@ const api: DuoAPI = {
   remoteListDir: (hostID, path) => ipcRenderer.invoke(IPC.remoteListDir, hostID, path),
   remoteOpenTeam: (hostID, request) => ipcRenderer.invoke(IPC.remoteOpenTeam, hostID, request),
   remoteCatalog: (hostID) => ipcRenderer.invoke(IPC.remoteCatalog, hostID),
+  onRemoteCatalog: (cb) => listen<[string, Catalog]>(IPC.remoteCatalogChanged, cb),
   swiftImportSummary: () => ipcRenderer.invoke(IPC.swiftImportSummary),
   swiftImportApply: () => ipcRenderer.invoke(IPC.swiftImportApply),
   swiftImportDismiss: () => ipcRenderer.invoke(IPC.swiftImportDismiss),

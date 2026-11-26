@@ -29,7 +29,6 @@ export interface RemoteSnapshot {
   workspaces: Workspace[]
   runtime: Record<string, PaneRuntime>
   accounts: RemoteAccount[]
-  catalog: Catalog
 }
 
 /** Entrada de pasta no navegador remoto. */
@@ -67,6 +66,10 @@ export interface RemoteMethods {
   paneMoveToZone(paneID: string, zone: string): void
   paneMoveToNewZone(paneID: string, edge: Edge, target: string): void
   paneSwap(a: string, b: string): void
+  /** Salva a forma das zonas do workspace como modelo, no anfitrião. */
+  layoutSave(workspaceID: string, name: string): void
+  /** Apaga um modelo salvo no anfitrião. */
+  layoutRemove(templateID: string): void
   listDir(path?: string): RemoteDirListing
   /** Tela atual do terminal (xterm headless do anfitrião), para começar a view. */
   ptyScreen(paneID: string): string
@@ -76,7 +79,7 @@ export type RemoteMethod = keyof RemoteMethods
 export const REMOTE_METHODS: readonly RemoteMethod[] = [
   'openTeam', 'newMember', 'chooseRole', 'addPane', 'closePane', 'restartPane', 'closeWorkspace',
   'layoutApply', 'layoutBalance', 'layoutRemoveEmpty', 'layoutSetZones', 'paneMoveToZone',
-  'paneMoveToNewZone', 'paneSwap', 'listDir', 'ptyScreen',
+  'paneMoveToNewZone', 'paneSwap', 'layoutSave', 'layoutRemove', 'listDir', 'ptyScreen',
 ]
 
 // MARK: Mensagens
@@ -100,6 +103,8 @@ export type HostMessage =
   | { t: 'paired'; token: string; deviceID: string; hostID: string; hostName: string }
   | { t: 'welcome'; deviceID: string; protocol: number }
   | { t: 'state'; s: RemoteSnapshot }
+  /** Papéis, equipes e layouts do anfitrião: logo depois do welcome e a cada mudança. */
+  | { t: 'catalog'; c: Catalog }
   /** Saída do terminal de um painel. */
   | { t: 'out'; p: string; d: string }
   | { t: 'res'; id: number; ok: true; r?: unknown }
@@ -149,8 +154,19 @@ export interface HostStatus {
 
 export type HostConfigPatch = Partial<Pick<HostStatus, 'enabled' | 'address' | 'port' | 'name'>>
 
+/**
+ * Estado da conexão com um anfitrião:
+ * - connected: conectado e autenticado;
+ * - reconnecting: sem conexão, tentando de novo sozinho (rede, anfitrião desligado);
+ * - revoked: o anfitrião recusou o token (dispositivo removido); não tenta de novo;
+ * - certChanged: o certificado não é o fixado no pareamento; não tenta de novo (pareie de novo);
+ * - error: parado por outro motivo (ver `error`).
+ */
+export type RemoteConnectionState = 'connected' | 'reconnecting' | 'revoked' | 'certChanged' | 'error'
+
 /** Um anfitrião salvo neste cliente. */
 export interface RemoteHostStatus {
+  state: RemoteConnectionState
   hostID: string
   hostName: string
   /** host:porta */

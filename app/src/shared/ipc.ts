@@ -70,6 +70,7 @@ export const IPC = {
   remoteListDir: 'duo:remote-list-dir',
   remoteOpenTeam: 'duo:remote-open-team',
   remoteCatalog: 'duo:remote-catalog',
+  remoteCatalogChanged: 'duo:remote-catalog-changed',
   openConfigDir: 'duo:open-config-dir',
   clipboardRead: 'duo:clipboard-read',
   clipboardWrite: 'duo:clipboard-write',
@@ -209,8 +210,10 @@ export interface DuoAPI {
   remoteListDir(hostID: string, path?: string): Promise<RemoteDirListing>
   /** Abre equipe numa pasta do anfitrião (contas e papéis são os de lá: ver remoteCatalog). */
   remoteOpenTeam(hostID: string, request: OpenTeamRequest): Promise<string | undefined>
-  /** Papéis, equipes e layouts do anfitrião. */
+  /** Papéis, equipes e layouts do anfitrião (o último recebido). */
   remoteCatalog(hostID: string): Promise<Catalog | undefined>
+  /** O catálogo de um anfitrião mudou (chega logo depois de conectar e a cada mudança lá). */
+  onRemoteCatalog(cb: (hostID: string, catalog: Catalog) => void): () => void
 
   // Atualização
   /** Procura versão nova; `interactive` mostra o resultado em diálogo. */

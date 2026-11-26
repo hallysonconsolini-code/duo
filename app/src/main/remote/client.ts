@@ -17,13 +17,14 @@ import {
   type HostMessage,
   REMOTE_PATH,
   REMOTE_PROTOCOL,
+  type RemoteConnectionState,
   type RemoteHostStatus,
   type RemoteMethod,
   type RemoteMethods,
   type RemoteProbe,
   type RemoteSnapshot,
 } from '@shared/remote'
-import type { NoticeEvent, PaneRuntime, TeamDoneEvent, Workspace } from '@shared/types'
+import type { Catalog, NoticeEvent, PaneRuntime, TeamDoneEvent, Workspace } from '@shared/types'
 import { Paths } from '../paths'
 
 interface RemoteRecord {
@@ -38,7 +39,9 @@ interface Conn {
   record: RemoteRecord
   ws?: WebSocket
   connected: boolean
+  state: RemoteConnectionState
   snapshot?: RemoteSnapshot
+  catalog?: Catalog
   error?: string
   /** Fingerprint visto no handshake TLS desta conexão. */
   seen?: string
@@ -54,6 +57,8 @@ export interface RemoteClientEvents {
   ptyData(paneID: string, data: string): void
   notice(event: NoticeEvent): void
   teamDone(event: TeamDoneEvent): void
+  /** O catálogo (papéis, equipes, layouts) de um anfitrião mudou. */
+  catalog(hostID: string, catalog: Catalog): void
 }
 
 /** "host", "host:porta" ou "[ipv6]:porta" → host e porta. */
@@ -87,7 +92,7 @@ export class RemoteClients {
   }
 
   private newConn(record: RemoteRecord): Conn {
-    return { record, connected: false, pending: new Map(), backoff: 1000, stopped: false }
+    return { record, connected: false, state: 'reconnecting', pending: new Map(), backoff: 1000, stopped: false }
   }
 
   private save(): void {
@@ -119,6 +124,7 @@ export class RemoteClients {
       address: c.record.address,
       fingerprint: c.record.fingerprint,
       connected: c.connected,
+      state: c.state,
       error: c.error,
     }))
   }
@@ -246,6 +252,7 @@ export class RemoteClients {
     ws.on('open', () => {
       if (seen !== c.record.fingerprint) {
         c.stopped = true
+        c.state = 'certChanged'
         c.error = 'O certificado do anfitrião mudou. Por segurança, pareie de novo.'
         ws.terminate()
         this.events.changed()
@@ -279,6 +286,7 @@ export class RemoteClients {
       }
       c.pending.clear()
       if (!c.stopped) {
+        c.state = 'reconnecting'
         if (!c.error) c.error = 'Sem conexão; tentando de novo.'
         c.retry = setTimeout(() => this.connect(c), c.backoff)
         c.backoff = Math.min(c.backoff * 2, 30_000)
@@ -294,6 +302,7 @@ export class RemoteClients {
     switch (msg.t) {
       case 'welcome':
         c.connected = true
+        c.state = 'connected'
         c.error = undefined
         c.backoff = 1000
         this.events.changed()
@@ -308,6 +317,10 @@ export class RemoteClients {
         return
       case 'out':
         this.events.ptyData(msg.p, msg.d)
+        return
+      case 'catalog':
+        c.catalog = msg.c
+        this.events.catalog(c.record.hostID, msg.c)
         return
       case 'notice':
         this.events.notice(msg.n)
@@ -327,6 +340,7 @@ export class RemoteClients {
       case 'bye':
         // Token recusado ou dispositivo revogado: não adianta reconectar.
         c.stopped = true
+        c.state = 'revoked'
         c.error = msg.reason
         this.events.changed()
         return
@@ -390,7 +404,15 @@ export class RemoteClients {
   }
 
   /** Catálogo do anfitrião (papéis, equipes, layouts), para montar equipe lá. */
-  catalog(hostID: string) {
-    return this.conns.get(hostID)?.snapshot?.catalog
+  catalog(hostID: string): Catalog | undefined {
+    return this.conns.get(hostID)?.catalog
+  }
+
+  /** Anfitrião que tem um modelo de layout salvo com este id. */
+  hostOfLayout(templateID: string): string | undefined {
+    for (const c of this.conns.values()) {
+      if (c.catalog?.layouts.some((l) => l.id === templateID && !l.builtIn)) return c.record.hostID
+    }
+    return undefined
   }
 }

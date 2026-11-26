@@ -403,7 +403,7 @@ function ClientPanel({ remotes }: { remotes: RemoteHostStatus[] }) {
         ) : (
           <ul className="remote-list">
             {remotes.map((r) => {
-              const state = connectionState(r.connected, r.error)
+              const state = connectionState(r)
               return (
                 <li key={r.hostID}>
                   <ConnectionDot state={state} />

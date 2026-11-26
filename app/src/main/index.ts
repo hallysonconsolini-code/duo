@@ -40,7 +40,7 @@ const cockpit = new Cockpit({
   },
   catalogChanged() {
     win?.webContents.send(IPC.catalog, cockpit.catalog())
-    remoteHost?.scheduleState()
+    remoteHost?.catalogChanged()
   },
   notice(event) {
     win?.webContents.send(IPC.notice, event)
@@ -102,6 +102,7 @@ const remotes = new RemoteClients({
     if (cockpit.workspaces.noticePrefs.enabled) win?.webContents.send(IPC.notice, event)
   },
   teamDone: (event) => cockpit.alertTeamDone(event),
+  catalog: (hostID, catalog) => win?.webContents.send(IPC.remoteCatalogChanged, hostID, catalog),
 })
 
 function fullState(): AppState {
@@ -340,8 +341,16 @@ function registerIPC(): void {
     const host = remotes.hostOf(ws)
     return host ? remotes.request(host, 'layoutSetZones', ws, zones) : cockpit.setZones(ws, zones)
   })
-  ipcMain.handle(IPC.layoutSave, (_e, ws: string, name: string) => cockpit.saveLayout(ws, String(name ?? '')))
-  ipcMain.handle(IPC.layoutRemove, (_e, id: string) => cockpit.removeLayout(id))
+  // Modelos de layout de workspace remoto ficam no anfitrião.
+  ipcMain.handle(IPC.layoutSave, (_e, ws: string, name: string) => {
+    const host = remotes.hostOf(ws)
+    return host ? remotes.request(host, 'layoutSave', ws, String(name ?? '')) : cockpit.saveLayout(ws, String(name ?? ''))
+  })
+  ipcMain.handle(IPC.layoutRemove, (_e, id: string) => {
+    if (cockpit.layouts.custom.some((l) => l.id === id)) return cockpit.removeLayout(id)
+    const host = remotes.hostOfLayout(id)
+    return host ? remotes.request(host, 'layoutRemove', id) : undefined
+  })
   ipcMain.handle(IPC.paneMoveToZone, (_e, pane: string, zone: string) => {
     const host = remotes.hostOf(pane)
     return host ? remotes.request(host, 'paneMoveToZone', pane, zone) : cockpit.movePaneToZone(pane, zone)

@@ -2,23 +2,37 @@ import { useEffect, useState } from 'react'
 import type { AppState, Catalog } from '@shared/types'
 
 /**
- * Catálogos (papéis, equipes e layouts) dos anfitriões, por hostID. O IPC é só de leitura sob
- * demanda, então relê a cada estado novo e só atualiza quando o conteúdo muda.
+ * Catálogos (papéis, equipes e layouts) dos anfitriões, por hostID. Lê uma vez quando a lista de
+ * anfitriões muda e depois só atualiza pelo evento onRemoteCatalog (o anfitrião manda o catálogo
+ * logo depois de conectar e a cada mudança lá).
  */
 export function useRemoteCatalogs(state: AppState): Record<string, Catalog> {
   const [catalogs, setCatalogs] = useState<Record<string, Catalog>>({})
+  const hostIDs = state.remotes.map((r) => r.hostID).join(',')
+
+  useEffect(
+    () => window.duo.onRemoteCatalog((hostID, catalog) => setCatalogs((current) => ({ ...current, [hostID]: catalog }))),
+    [],
+  )
+
   useEffect(() => {
     let stale = false
-    void Promise.all(
-      state.remotes.map(async (r) => [r.hostID, await window.duo.remoteCatalog(r.hostID)] as const),
-    ).then((entries) => {
+    const ids = hostIDs ? hostIDs.split(',') : []
+    void Promise.all(ids.map(async (id) => [id, await window.duo.remoteCatalog(id)] as const)).then((entries) => {
       if (stale) return
-      const next = Object.fromEntries(entries.filter((e): e is readonly [string, Catalog] => !!e[1]))
-      setCatalogs((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next))
+      setCatalogs((current) => {
+        const next: Record<string, Catalog> = {}
+        for (const [id, catalog] of entries) {
+          const c = current[id] ?? catalog
+          if (c) next[id] = c
+        }
+        return next
+      })
     })
     return () => {
       stale = true
     }
-  }, [state])
+  }, [hostIDs])
+
   return catalogs
 }

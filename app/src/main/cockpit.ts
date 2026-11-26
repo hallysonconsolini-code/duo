@@ -444,7 +444,8 @@ export class Cockpit {
    * a equipe entra no workspace dela. Com 2 ou mais que editam código, cada um ganha um
    * git worktree em .claude/worktrees/duo-pN, branch duo/pN.
    */
-  async openTeam(request: OpenTeamRequest): Promise<string | undefined> {
+  /** `select` false: pedido de um cliente remoto (a aba selecionada é de cada máquina). */
+  async openTeam(request: OpenTeamRequest, select = true): Promise<string | undefined> {
     const byID = request.workspaceID
       ? this.workspaces.workspaces.find((w) => w.id === request.workspaceID)
       : undefined
@@ -455,7 +456,7 @@ export class Cockpit {
       syncZones(ws)
       this.workspaces.workspaces.push(ws)
     }
-    this.workspaces.selectedID = ws.id
+    if (select || !this.workspaces.selectedID) this.workspaces.selectedID = ws.id
 
     const slots = request.slots.filter((s) => this.roles.isAvailable(s.role) || isBuiltInRole(s.role))
     if (slots.length === 0) {
