@@ -28,3 +28,11 @@ nsis:
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
+# Releases do mesmo repositório do app Mac. Gera o latest.yml (lido pelo electron-updater) e o
+# app-update.yml embutido; o upload é feito pelo workflow (dist roda com --publish never).
+# O updater do Mac só pega o asset .dmg, então o .exe e o latest.yml não o confundem.
+publish:
+  provider: github
+  owner: hallysonconsolini-code
+  repo: duo
+  releaseType: release

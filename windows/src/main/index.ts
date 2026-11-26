@@ -1,16 +1,20 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BrowserWindow, Menu, type MenuItemConstructorOptions, app, dialog, ipcMain } from 'electron'
+import { BrowserWindow, Menu, clipboard, type MenuItemConstructorOptions, Notification, app, dialog, ipcMain } from 'electron'
+import { Updater } from './updater'
+import { clearWebData, cleanUserAgent, setUpWebPanes } from './web'
 import { Cockpit } from './cockpit'
 import { type AccountPatch, IPC, type UICommand } from '@shared/ipc'
 import type { Edge } from '@shared/layout'
 import type { Role } from '@shared/roles'
 import type { TeamSlot } from '@shared/teams'
-import type { NewMemberRequest, OpenTeamRequest } from '@shared/types'
+import type { AppState, NewMemberRequest, NoticePrefs, OpenTeamRequest } from '@shared/types'
 
 let win: BrowserWindow | undefined
 let stateTimer: NodeJS.Timeout | undefined
 let menuTimer: NodeJS.Timeout | undefined
+/** Notificações vivas por chave (referência forte: sem ela o clique se perde). */
+const notifications = new Map<string, Notification>()
 
 const cockpit = new Cockpit({
   version: app.getVersion(),
@@ -19,18 +23,46 @@ const cockpit = new Cockpit({
     if (stateTimer) return
     stateTimer = setTimeout(() => {
       stateTimer = undefined
-      win?.webContents.send(IPC.state, cockpit.state())
+      win?.webContents.send(IPC.state, fullState())
     }, 30)
   },
   layoutChanged() {
     if (menuTimer) return
     menuTimer = setTimeout(() => {
       menuTimer = undefined
-      buildMenu()
+      // UA sem "Electron/…": o claude.ai e o login do Google tratam como Chrome comum.
+    app.userAgentFallback = cleanUserAgent(app.userAgentFallback)
+    buildMenu()
     }, 50)
   },
   catalogChanged() {
     win?.webContents.send(IPC.catalog, cockpit.catalog())
+  },
+  notice(event) {
+    win?.webContents.send(IPC.notice, event)
+  },
+  playSound(id, volume) {
+    win?.webContents.send(IPC.playSound, id, volume)
+  },
+  systemNotify(title, body, paneID, key) {
+    if (!Notification.isSupported()) return
+    // Uma nova com a mesma chave substitui a anterior.
+    notifications.get(key)?.close()
+    const n = new Notification({ title, body, silent: true })
+    n.on('click', () => {
+      if (win?.isMinimized()) win.restore()
+      win?.show()
+      win?.focus()
+      win?.webContents.send(IPC.reveal, paneID)
+    })
+    n.on('close', () => {
+      if (notifications.get(key) === n) notifications.delete(key)
+    })
+    notifications.set(key, n)
+    n.show()
+  },
+  isAppActive() {
+    return !!win && win.isFocused()
   },
   ptyData(paneID, data) {
     win?.webContents.send(IPC.ptyData, paneID, data)
@@ -41,6 +73,15 @@ const cockpit = new Cockpit({
     return result.response === 0
   },
 })
+
+const updater = new Updater(
+  () => cockpit.host.stateChanged(),
+  () => cockpit.terminateAll(),
+)
+
+function fullState(): AppState {
+  return { ...cockpit.state(), update: updater.info }
+}
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -56,8 +97,11 @@ function createWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      // claude.ai por conta (painel web), com partição própria; ver web.ts.
+      webviewTag: true,
     },
   })
+  setUpWebPanes(win.webContents)
   win.on('closed', () => (win = undefined))
   scheduleSnapshot(win)
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
@@ -103,8 +147,9 @@ function buildMenu(): void {
     { label: 'Salvar layout atual como modelo…', enabled: hasWorkspace, click: () => sendUI('saveLayout') },
   ]
   const template: MenuItemConstructorOptions[] = [
-    ...(isMac ? [{ role: 'appMenu' as const }] : []),
-    { role: 'editMenu' },
+    // No Windows o Editar fica de fora: Ctrl+C/Ctrl+V dos painéis são tratados no terminal
+    // (Ctrl+C sem seleção é a interrupção do Claude Code), e o atalho do menu colaria duas vezes.
+    ...(isMac ? [{ role: 'appMenu' as const }, { role: 'editMenu' as const }] : []),
     {
       label: 'Painel',
       submenu: [
@@ -113,12 +158,22 @@ function buildMenu(): void {
           accelerator: isMac ? 'Ctrl+Cmd+S' : 'Ctrl+Alt+S',
           click: () => cockpit.setSidebarVisible(!cockpit.workspaces.sidebarVisible),
         },
+        {
+          label: 'Zoom no painel',
+          accelerator: isMac ? 'Cmd+Enter' : 'Ctrl+Enter',
+          enabled: hasWorkspace,
+          click: () => sendUI('toggleZoom'),
+        },
         { type: 'separator' },
         { label: 'Layout', submenu: layoutItems },
       ],
     },
     ...(app.isPackaged ? [] : [{ role: 'viewMenu' as const }]),
     { role: 'windowMenu' },
+    {
+      role: 'help',
+      submenu: [{ label: 'Procurar atualizações…', click: () => void updater.check(true) }],
+    },
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
@@ -134,7 +189,18 @@ async function chooseFolder(): Promise<string | undefined> {
 }
 
 function registerIPC(): void {
-  ipcMain.handle(IPC.getState, () => cockpit.state())
+  ipcMain.handle(IPC.getState, () => fullState())
+  ipcMain.handle(IPC.setNoticePrefs, (_e, patch: Partial<NoticePrefs>) => cockpit.setNoticePrefs(patch ?? {}))
+  ipcMain.handle(IPC.addWebPane, (_e, ws: string, account: string) => cockpit.addPane('web', account, ws)?.id)
+  ipcMain.handle(IPC.clearWebData, (_e, accountID: string) => {
+    const account = cockpit.accounts.account(accountID)
+    return account ? clearWebData(account.webStoreID) : undefined
+  })
+  ipcMain.handle(IPC.clipboardRead, () => clipboard.readText())
+  ipcMain.handle(IPC.clipboardWrite, (_e, text: string) => clipboard.writeText(String(text ?? '')))
+  ipcMain.handle(IPC.clipboardOnlyImage, async () => !(await clipboard.readText()) && (await clipboard.has('image/png')))
+  ipcMain.handle(IPC.checkForUpdates, (_e, interactive: boolean) => updater.check(!!interactive))
+  ipcMain.handle(IPC.installUpdate, () => updater.prompt())
   ipcMain.on(IPC.ptyInput, (_e, paneID: string, data: string) => cockpit.terminals.get(paneID)?.input(data))
   ipcMain.on(IPC.ptyResize, (_e, paneID: string, cols: number, rows: number) =>
     cockpit.terminals.get(paneID)?.resize(cols, rows),
@@ -209,9 +275,13 @@ if (!app.requestSingleInstanceLock()) {
   })
   app.whenReady().then(async () => {
     app.setAppUserModelId('com.hallysonconsolini.duo')
+    // UA sem "Electron/…": o claude.ai e o login do Google tratam como Chrome comum.
+    app.userAgentFallback = cleanUserAgent(app.userAgentFallback)
     buildMenu()
     registerIPC()
     createWindow()
+    // Como no Mac: procura atualização 3s depois de abrir (só no app instalado do Windows).
+    setTimeout(() => void updater.check(false), 3000)
     try {
       await cockpit.start()
     } catch (error) {

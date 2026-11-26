@@ -85,7 +85,55 @@ export interface AccountInfo extends Account {
   configDir: string
 }
 
+/** Preferências dos avisos (NoticePrefs do Mac), salvas no prefs.json. */
+export interface NoticePrefs {
+  /** Aviso no app a cada painel que termina. */
+  enabled: boolean
+  /** Notificação do sistema, com o Duo em segundo plano, quando a equipe de um workspace termina. */
+  background: boolean
+  /** Som quando a equipe de um workspace termina. */
+  sound: boolean
+  /** Id do som (TEAM_SOUNDS do notices/sounds.ts). */
+  soundChoice: string
+  /** Volume de 0 a 1. */
+  volume: number
+  /** Só toca o som com o Duo em segundo plano. */
+  soundOnlyInBackground: boolean
+}
+
+export const DEFAULT_NOTICE_PREFS: NoticePrefs = {
+  enabled: true,
+  background: true,
+  sound: true,
+  soundChoice: 'soft-electronic',
+  volume: 0.3,
+  soundOnlyInBackground: true,
+}
+
+/** Aviso de "painel terminou" mandado pelo main (o renderer decide se mostra). */
+export interface NoticeEvent {
+  paneID: string
+  workspaceID: string
+  paneName: string
+  /** Nome curto do papel; vazio sem papel. */
+  detail: string
+  colorHex: string
+  workspaceName: string
+}
+
+/** Atualização disponível (electron-updater). */
+export interface UpdateInfo {
+  version: string
+  /** Baixando ou instalando. */
+  busy: boolean
+}
+
 export interface AppState {
+  /** Versão do app. */
+  version: string
+  /** Versão nova encontrada, quando houver. */
+  update?: UpdateInfo
+  noticePrefs: NoticePrefs
   accounts: AccountInfo[]
   workspaces: Workspace[]
   selectedID?: string

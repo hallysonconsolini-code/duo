@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AppState, Catalog, PaneRuntime, PaneSpec, Workspace } from '@shared/types'
+import type { AppState, Catalog, NoticePrefs, PaneRuntime, PaneSpec, Workspace } from '@shared/types'
+import { DEFAULT_NOTICE_PREFS } from '@shared/types'
+import { NoticeStack, useNotices } from './notices/Toast'
+import { playSound } from './notices/sounds'
+import { type WebControls, WebPane } from './panes/WebPane'
+import { dropLine, hasFiles } from './panes/fileDrop'
 import { statusLabel } from '@shared/types'
 import { type PaneDragHandlers, PaneGrid } from './layout/PaneGrid'
 import { LayoutPicker } from './layout/LayoutPicker'
@@ -8,7 +13,15 @@ import { fitTerminal, focusTerminal, pruneTerminals, terminalFor } from './termi
 import { DuoIcon } from './ui'
 import { UiGallery } from './ui/UiGallery'
 
-const empty: AppState = { accounts: [], workspaces: [], runtime: {}, ready: false, sidebarVisible: true }
+const empty: AppState = {
+  accounts: [],
+  workspaces: [],
+  runtime: {},
+  ready: false,
+  sidebarVisible: true,
+  version: '',
+  noticePrefs: DEFAULT_NOTICE_PREFS as NoticePrefs,
+}
 const emptyCatalog: Catalog = { roles: [], archivedInUse: [], teams: [], lastAccounts: {}, layouts: [] }
 
 /** Tela de equipe aberta: `workspaceID` = adicionar ao workspace; sem ele = nova equipe. */
@@ -24,20 +37,70 @@ export function App() {
   /** Contadores de pedidos do menu do app para o botão de layout. */
   const [layoutOpen, setLayoutOpen] = useState(0)
   const [layoutNaming, setLayoutNaming] = useState(0)
+  /** Painel em zoom (Ctrl+Enter / ⌘↩). */
+  const [zoomed, setZoomed] = useState<string>()
+  const notices = useNotices()
+
+  // Os handlers de eventos do main leem o estado atual por aqui.
+  const live = useRef({ state, focused, setup, zoomed })
+  live.current = { state, focused, setup, zoomed }
+
+  /** Vai até um painel: troca de workspace se precisar, sai da tela de equipe e foca. */
+  const reveal = (paneID: string) => {
+    const ws = live.current.state.workspaces.find((w) => w.panes.some((p) => p.id === paneID))
+    if (!ws) return
+    setSetup(undefined)
+    if (live.current.zoomed && live.current.zoomed !== paneID) setZoomed(undefined)
+    if (live.current.state.selectedID !== ws.id) void window.duo.selectWorkspace(ws.id)
+    setFocused(paneID)
+  }
 
   useEffect(() => {
     const offState = window.duo.onState(setState)
     const offCatalog = window.duo.onCatalog(setCatalog)
     const offUI = window.duo.onUICommand((command) => {
       if (command === 'saveLayout') setLayoutNaming((n) => n + 1)
-      else setLayoutOpen((n) => n + 1)
+      else if (command === 'toggleZoom') {
+        const { focused, zoomed } = live.current
+        setZoomed(zoomed ? undefined : focused)
+      } else setLayoutOpen((n) => n + 1)
     })
+    // Aviso de "terminou": não aparece para o painel em foco com a janela ativa (já está à vista).
+    const offNotice = window.duo.onNotice((event) => {
+      const { state, focused, setup } = live.current
+      const visible = !setup && state.selectedID === event.workspaceID && focused === event.paneID
+      if (document.hasFocus() && visible) return
+      notices.show({
+        paneID: event.paneID,
+        paneName: event.paneName,
+        detail: event.detail,
+        colorHex: event.colorHex,
+        workspaceName: state.selectedID === event.workspaceID ? undefined : event.workspaceName,
+      })
+    })
+    const offSound = window.duo.onPlaySound((id, volume) => void playSound(id, volume))
+    const offReveal = window.duo.onReveal(reveal)
     void window.duo.getState().then(setState)
     void window.duo.getCatalog().then(setCatalog)
     return () => {
       offState()
       offCatalog()
       offUI()
+      offNotice()
+      offSound()
+      offReveal()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Arquivo solto fora de um painel não pode abrir na janela (o Electron navegaria para ele).
+  useEffect(() => {
+    const block = (e: DragEvent) => e.preventDefault()
+    window.addEventListener('dragover', block)
+    window.addEventListener('drop', block)
+    return () => {
+      window.removeEventListener('dragover', block)
+      window.removeEventListener('drop', block)
     }
   }, [])
 
@@ -63,6 +126,7 @@ export function App() {
   if (window.duoUiGallery) return <UiGallery />
 
   const selected = state.workspaces.find((w) => w.id === state.selectedID)
+  const mod = isMac() ? '⌘' : 'Ctrl+'
 
   return (
     <div className="app">
@@ -75,6 +139,12 @@ export function App() {
           <DuoIcon symbol="sidebar.left" size={14} />
         </button>
         <span className="titlebar-name">Duo</span>
+        <span className="titlebar-version">{state.version}</span>
+        {state.update && (
+          <button className="update-chip" disabled={state.update.busy} onClick={() => void window.duo.installUpdate()}>
+            {state.update.busy ? 'atualizando…' : `↑ ${state.update.version} disponível`}
+          </button>
+        )}
         <div className="spacer" />
         <LayoutPicker
           ws={setup ? undefined : selected}
@@ -87,6 +157,9 @@ export function App() {
         </span>
         <span className="hint">
           <b>{isMac() ? '⌥⇧⌘T' : 'Ctrl+Shift+Alt+T'}</b> outra conta
+        </span>
+        <span className="hint">
+          <b>{mod}{isMac() ? '↩' : 'Enter'}</b> zoom
         </span>
       </header>
       <nav className="tabs">
@@ -130,9 +203,25 @@ export function App() {
       </nav>
       <div className="body">
         {state.sidebarVisible && (
-          <Sidebar state={state} catalog={catalog} ws={setup ? undefined : selected} focused={focused} onFocus={setFocused} />
+          <Sidebar state={state} catalog={catalog} ws={setup ? undefined : selected} focused={focused} onFocus={reveal} />
         )}
         <main className="content">
+          {/* Todos os workspaces ficam montados (escondidos): terminais e claude.ai não recarregam. */}
+          {state.ready &&
+            state.workspaces.map((ws) => (
+              <div key={ws.id} className={`ws-layer${!setup && ws.id === state.selectedID && ws.panes.length ? '' : ' ws-layer-hidden'}`}>
+                <WorkspaceView
+                  ws={ws}
+                  state={state}
+                  catalog={catalog}
+                  focused={focused}
+                  zoomed={zoomed}
+                  onFocus={setFocused}
+                  onZoom={(id) => setZoomed(zoomed === id ? undefined : id)}
+                />
+              </div>
+            ))}
+          <NoticeStack items={notices.items} onDismiss={notices.dismiss} onOpen={reveal} />
           {!state.ready && <div className="empty">Iniciando…</div>}
           {state.ready && setup && (
             <TeamSetup state={state} catalog={catalog} workspaceID={setup.workspaceID} onClose={() => setSetup(undefined)} />
@@ -145,8 +234,13 @@ export function App() {
               </button>
             </div>
           )}
-          {state.ready && !setup && selected && (
-            <WorkspaceView ws={selected} state={state} catalog={catalog} focused={focused} onFocus={setFocused} />
+          {state.ready && !setup && selected && selected.panes.length === 0 && (
+            <div className="empty">
+              <p>Workspace sem painéis.</p>
+              <button className="primary" onClick={() => setSetup({ workspaceID: selected.id })}>
+                Montar equipe
+              </button>
+            </div>
           )}
         </main>
       </div>
@@ -159,7 +253,11 @@ function Sidebar(props: { state: AppState; catalog: Catalog; ws?: Workspace; foc
   const roles = [...props.catalog.roles, ...props.catalog.archivedInUse]
   return (
     <aside className="sidebar">
-      <div className="side-label">PAINÉIS</div>
+      <div className="side-label">
+        PAINÉIS
+        <span className="spacer" />
+        {props.ws && <AddPaneMenu ws={props.ws} state={props.state} />}
+      </div>
       <div className="side-list">
         {!props.ws && <div className="side-empty">A equipe aparece aqui ao abrir.</div>}
         {props.ws?.panes.map((pane, i) => {
@@ -197,15 +295,67 @@ function Sidebar(props: { state: AppState; catalog: Catalog; ws?: Workspace; foc
   )
 }
 
-function WorkspaceView(props: { ws: Workspace; state: AppState; catalog: Catalog; focused?: string; onFocus(id: string): void }) {
+/** "+" da barra lateral: Claude Code ou claude.ai de cada conta. */
+function AddPaneMenu(props: { ws: Workspace; state: AppState }) {
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const close = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false)
+    }
+    window.addEventListener('pointerdown', close, true)
+    return () => window.removeEventListener('pointerdown', close, true)
+  }, [open])
+  const pick = (run: () => Promise<unknown>) => {
+    setOpen(false)
+    void run()
+  }
+  return (
+    <div className="add-pane" ref={root}>
+      <button className="add-pane-btn" title="Novo painel" onClick={() => setOpen(!open)}>
+        +
+      </button>
+      {open && (
+        <div className="add-pane-menu">
+          {props.state.accounts.map((a) => (
+            <button key={`c-${a.id}`} onClick={() => pick(() => window.duo.addPane(props.ws.id, a.id))}>
+              Claude Code — {a.name}
+            </button>
+          ))}
+          <div className="add-pane-sep" />
+          {props.state.accounts.map((a) => (
+            <button key={`w-${a.id}`} onClick={() => pick(() => window.duo.addWebPane(props.ws.id, a.id))}>
+              claude.ai — {a.name}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function WorkspaceView(props: {
+  ws: Workspace
+  state: AppState
+  catalog: Catalog
+  focused?: string
+  zoomed?: string
+  onFocus(id: string): void
+  onZoom(id: string): void
+}) {
   const { state } = props
   return (
     <PaneGrid
       ws={props.ws}
+      zoomed={props.zoomed}
       renderPane={(pane, drag) => (
         <PaneView
           pane={pane}
           drag={drag}
+          zoomed={props.zoomed === pane.id}
+          onZoom={() => props.onZoom(pane.id)}
+          webStoreID={state.accounts.find((a) => a.id === pane.accountID)?.webStoreID}
           runtime={state.runtime[pane.id]}
           catalog={props.catalog}
           accountName={state.accounts.find((a) => a.id === pane.accountID)?.name ?? '?'}
@@ -221,6 +371,9 @@ function WorkspaceView(props: { ws: Workspace; state: AppState; catalog: Catalog
 function PaneView(props: {
   pane: PaneSpec
   drag: PaneDragHandlers
+  zoomed: boolean
+  onZoom(): void
+  webStoreID?: string
   runtime?: PaneRuntime
   catalog: Catalog
   accountName: string
@@ -230,6 +383,31 @@ function PaneView(props: {
 }) {
   const { pane, runtime } = props
   const slot = useRef<HTMLDivElement>(null)
+  const web = useRef<WebControls | null>(null)
+  const [dropping, setDropping] = useState(false)
+
+  /** Soltar arquivos digita os caminhos no prompt (com aspas no Windows), sem Enter. */
+  const drop = {
+    onDragOver: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'copy'
+      if (!dropping) setDropping(true)
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false)
+    },
+    onDrop: (e: React.DragEvent) => {
+      setDropping(false)
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      const paths = [...e.dataTransfer.files].map((f) => window.duo.pathForFile(f)).filter(Boolean)
+      if (!paths.length) return
+      window.duo.ptyInput(pane.id, `\x1b[200~${dropLine(paths, window.duo.platform)}\x1b[201~`)
+      props.onFocus()
+      focusTerminal(pane.id)
+    },
+  }
 
   useEffect(() => {
     const el = slot.current
@@ -260,14 +438,14 @@ function PaneView(props: {
       onMouseDown={props.onFocus}
     >
       <div className="pane-bar" onPointerDown={props.drag.onBarPointerDown}>
-        <span className={`dot dot-${status}`} title={statusLabel[status]} />
+        <span className={`dot ${pane.kind === 'web' ? 'dot-web' : `dot-${status}`}`} title={statusLabel[status]} />
         <strong>{pane.name}</strong>
         {role && (
           <span className="role" style={{ color: role.colorHex }}>
             {role.short}
           </span>
         )}
-        <span className="soft">{pane.awaitingRole ? 'escolhendo papel' : statusLabel[status]}</span>
+        <span className="soft">{pane.kind === 'web' ? 'claude.ai' : pane.awaitingRole ? 'escolhendo papel' : statusLabel[status]}</span>
         <span className="account" style={{ color: props.accountColor }}>
           {props.accountName}
         </span>
@@ -280,8 +458,25 @@ function PaneView(props: {
         )}
         {pane.branch && <span className="soft">{pane.branch}</span>}
         <span className="title">{runtime?.title}</span>
-        <button className="icon" title="Reiniciar (continua a conversa)" onClick={() => void window.duo.restartPane(pane.id, true)}>
-          ↻
+        {pane.kind === 'web' ? (
+          <>
+            <button className="icon" title="Voltar" onClick={() => web.current?.back()}>
+              ‹
+            </button>
+            <button className="icon" title="Início do claude.ai" onClick={() => web.current?.home()}>
+              ⌂
+            </button>
+            <button className="icon" title="Recarregar" onClick={() => web.current?.reload()}>
+              ↻
+            </button>
+          </>
+        ) : (
+          <button className="icon" title="Reiniciar (continua a conversa)" onClick={() => void window.duo.restartPane(pane.id, true)}>
+            ↻
+          </button>
+        )}
+        <button className="icon" title={props.zoomed ? 'Sair do zoom' : 'Zoom'} onClick={props.onZoom}>
+          {props.zoomed ? '⤡' : '⤢'}
         </button>
         <button className="icon" title="Fechar painel" onClick={() => void window.duo.closePane(pane.id)}>
           ×
@@ -290,9 +485,11 @@ function PaneView(props: {
       {pane.awaitingRole ? (
         <RolePicker paneID={pane.id} catalog={props.catalog} />
       ) : pane.kind === 'claude' ? (
-        <div className="pane-body" ref={slot} />
+        <div className={`pane-body${dropping ? ' pane-drop' : ''}`} ref={slot} {...drop} />
+      ) : props.webStoreID ? (
+        <WebPane webStoreID={props.webStoreID} onFocus={props.onFocus} controls={web} />
       ) : (
-        <div className="pane-body empty">claude.ai ainda não existe no Windows.</div>
+        <div className="pane-body empty">Conta removida.</div>
       )}
     </section>
   )

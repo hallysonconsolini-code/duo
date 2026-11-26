@@ -4,7 +4,7 @@ import { Bridge, type BridgeRequest, type BridgeResponse } from './bridge'
 import { definitions, instructions } from './mcpTools'
 import { Paths } from './paths'
 import { RoleStore } from './roleStore'
-import { AccountStore, WorkspaceStore, newID } from './stores'
+import { AccountStore, WorkspaceStore, newID, sanitizeNoticePrefs } from './stores'
 import { LayoutStore } from './layoutStore'
 import * as Zones from './zones'
 import { syncZones, zoneForNewPane } from './zones'
@@ -18,6 +18,8 @@ import {
   type AppState,
   type Catalog,
   type NewMemberRequest,
+  type NoticeEvent,
+  type NoticePrefs,
   type OpenTeamRequest,
   type RoleInfo,
   modelFamily,
@@ -40,6 +42,14 @@ export interface CockpitHost {
   layoutChanged?(): void
   /** Saída de um terminal. */
   ptyData(paneID: string, data: string): void
+  /** Aviso de "painel terminou" (o renderer não mostra o do painel em foco). */
+  notice(event: NoticeEvent): void
+  /** Toca o som de "equipe terminou" (no renderer, com o notices/sounds.ts). */
+  playSound(id: string, volume: number): void
+  /** Notificação do sistema; clicar nela vai até o painel. `key` substitui a anterior. */
+  systemNotify(title: string, body: string, paneID: string, key: string): void
+  /** A janela do Duo está em primeiro plano. */
+  isAppActive(): boolean
   /** Pergunta sim/não ao usuário. */
   confirm(message: string, detail: string): Promise<boolean>
   version: string
@@ -69,6 +79,12 @@ export class Cockpit {
   /** Retorno automático: painel alvo → painel que mandou a tarefa. */
   private replyTo = new Map<string, string>()
   private replyBaseline = new Map<string, string | undefined>()
+  /** Desde quando cada painel está trabalhando (para avisar só depois de trabalho real). */
+  private workingSince = new Map<string, number>()
+  private lastSound = 0
+  /** Tempo mínimo de trabalho para avisar quando o painel termina, e intervalo entre sons. */
+  static readonly minWorkForNoticeMs = 5000
+  static readonly soundGapMs = 3000
 
   constructor(readonly host: CockpitHost) {
     this.bridge = new Bridge((req) => this.handle(req))
@@ -100,6 +116,8 @@ export class Cockpit {
       accounts: this.accounts.infos,
       workspaces: this.workspaces.workspaces,
       selectedID: this.workspaces.selectedID,
+      version: this.host.version,
+      noticePrefs: this.workspaces.noticePrefs,
       sidebarVisible: this.workspaces.sidebarVisible,
       runtime,
       ready: this.ready,
@@ -191,6 +209,17 @@ export class Cockpit {
     const ws = this.workspaces.workspaces.find((w) => w.id === (workspaceID ?? this.workspaces.selectedID))
     const account = (accountID && this.accounts.account(accountID)) || this.accounts.accounts[0]
     if (!ws || !account) return undefined
+    // O claude.ai de uma conta é uma view só: se já está aberto, devolve o existente.
+    if (kind === 'web') {
+      for (const w of this.workspaces.workspaces) {
+        const existing = w.panes.find((p) => p.kind === 'web' && p.accountID === account.id)
+        if (existing) {
+          this.workspaces.selectedID = w.id
+          this.changed()
+          return existing
+        }
+      }
+    }
     const pane: PaneSpec = { id: newID(), kind, name: nextPaneName(ws), accountID: account.id, directory: ws.directory }
     syncZones(ws)
     pane.zone = zoneForNewPane(ws)
@@ -503,6 +532,7 @@ export class Cockpit {
     switch (event) {
       case 'SessionStart':
         term.status = 'idle'
+        this.workingSince.delete(paneID)
         if (term.pendingPrompt) {
           const prompt = term.pendingPrompt
           term.pendingPrompt = undefined
@@ -512,6 +542,7 @@ export class Cockpit {
       case 'UserPromptSubmit':
       case 'PreToolUse':
         term.status = 'working'
+        if (!this.workingSince.has(paneID)) this.workingSince.set(paneID, Date.now())
         break
       case 'Stop':
         term.status = 'idle'
@@ -519,6 +550,14 @@ export class Cockpit {
         term.injectedSinceStop = false
         this.resumeWaiters(paneID)
         void this.deliverReply(paneID)
+        {
+          const since = this.workingSince.get(paneID)
+          this.workingSince.delete(paneID)
+          if (since !== undefined && Date.now() - since >= Cockpit.minWorkForNoticeMs) {
+            this.notifyFinished(paneID)
+            if (this.isTeamDone(paneID)) this.teamFinished(paneID)
+          }
+        }
         break
       case 'Notification': {
         // O aviso de "esperando sua mensagem" chega com o painel já parado; só permissões contam.
@@ -528,6 +567,7 @@ export class Cockpit {
       }
       case 'SessionEnd': {
         term.status = 'exited'
+        this.workingSince.delete(paneID)
         this.resumeWaiters(paneID)
         const sender = this.replyTo.get(paneID)
         if (sender) {
@@ -539,6 +579,63 @@ export class Cockpit {
       }
     }
     this.host.stateChanged()
+  }
+
+  // MARK: Avisos (Notices.swift)
+
+  setNoticePrefs(patch: Partial<NoticePrefs>): void {
+    this.workspaces.noticePrefs = sanitizeNoticePrefs({ ...this.workspaces.noticePrefs, ...patch })
+    this.changed()
+  }
+
+  /** Aviso no app de que um painel terminou. O renderer não mostra o do painel em foco. */
+  private notifyFinished(paneID: string): void {
+    const prefs = this.workspaces.noticePrefs
+    const ws = this.workspaces.workspaceContaining(paneID)
+    const pane = ws?.panes.find((p) => p.id === paneID)
+    if (!prefs.enabled || !ws || !pane) return
+    const role = pane.role ? this.roles.role(pane.role) : undefined
+    const account = this.accounts.account(pane.accountID)
+    this.host.notice({
+      paneID,
+      workspaceID: ws.id,
+      paneName: pane.name,
+      detail: role?.short ?? '',
+      colorHex: role?.colorHex ?? account?.colorHex ?? '#B6B7C0',
+      workspaceName: ws.name,
+    })
+  }
+
+  /**
+   * A equipe do workspace terminou depois do Stop deste painel?
+   * - Com gerente: quando o turno de um gerente termina (um dev terminando não conta).
+   * - Sem gerente: quando nenhum painel fica trabalhando nem esperando permissão.
+   */
+  private isTeamDone(paneID: string): boolean {
+    const ws = this.workspaces.workspaceContaining(paneID)
+    if (!ws) return false
+    if (ws.panes.some((p) => p.role === 'manager')) return ws.panes.find((p) => p.id === paneID)?.role === 'manager'
+    return !ws.panes.some((p) => {
+      const status = this.terminals.get(p.id)?.status
+      return status === 'working' || status === 'attention'
+    })
+  }
+
+  /** Som (no máximo um a cada 3s) e, com o Duo em segundo plano, notificação do sistema. */
+  private teamFinished(paneID: string): void {
+    const ws = this.workspaces.workspaceContaining(paneID)
+    const pane = ws?.panes.find((p) => p.id === paneID)
+    if (!ws || !pane) return
+    const prefs = this.workspaces.noticePrefs
+    const active = this.host.isAppActive()
+    if (prefs.sound && !(prefs.soundOnlyInBackground && active) && Date.now() - this.lastSound >= Cockpit.soundGapMs) {
+      this.lastSound = Date.now()
+      this.host.playSound(prefs.soundChoice, prefs.volume)
+    }
+    if (!active && prefs.background) {
+      const who = pane.role === 'manager' ? `${pane.name} (gerente) encerrou o turno` : 'todos os painéis pararam'
+      this.host.systemNotify(`${ws.name} terminou`, who, paneID, `team-done-${ws.id}`)
+    }
   }
 
   // MARK: Retorno automático
