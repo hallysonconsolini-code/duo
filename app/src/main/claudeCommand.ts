@@ -76,11 +76,13 @@ function cmdQuote(arg: string): string {
  *   usuário (nvm, brew), e `exec claude "$@"` para não precisar escapar nada.
  */
 export function claudeLaunch(args: string[], env: Record<string, string>): Launch {
+  const override = envGet(env, 'DUO_CLAUDE')
   if (process.platform !== 'win32') {
+    // DUO_CLAUDE (caminho absoluto) roda direto, sem shell: usado em testes com um claude falso.
+    if (override && isAbsolute(override) && existsSync(override)) return { file: override, args, viaCmd: false }
     const shell = envGet(env, 'SHELL') || '/bin/zsh'
     return { file: shell, args: ['-l', '-i', '-c', 'exec claude "$@"', 'claude', ...args], viaCmd: false }
   }
-  const override = envGet(env, 'DUO_CLAUDE')
   const found =
     (override && isAbsolute(override) && existsSync(override) ? override : undefined) ??
     which('claude', env) ??

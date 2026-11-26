@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { writeJSON } from '@shared/roles'
-import { BUILT_IN_LAYOUTS, type ZoneTemplate, decodeZones, withFreshIDs } from '@shared/layout'
+import { BUILT_IN_LAYOUTS, type ZoneTemplate, decodeZones, isBuiltInLayout, withFreshIDs } from '@shared/layout'
 import type { SplitNode } from '@shared/types'
 import { newID } from './stores'
 
@@ -44,6 +44,15 @@ export class LayoutStore {
     this.custom = [...this.custom, template]
     this.write()
     return template
+  }
+
+  /** Junta modelos de outro layouts.json (importação). Devolve quantos entraram. */
+  merge(templates: readonly ZoneTemplate[]): number {
+    const fresh = templates.filter((t) => !isBuiltInLayout(t.id) && !this.custom.some((c) => c.id === t.id))
+    if (!fresh.length) return 0
+    this.custom = [...this.custom, ...fresh]
+    this.write()
+    return fresh.length
   }
 
   remove(id: string): void {

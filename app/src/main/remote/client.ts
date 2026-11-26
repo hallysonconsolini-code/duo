@@ -23,7 +23,7 @@ import {
   type RemoteProbe,
   type RemoteSnapshot,
 } from '@shared/remote'
-import type { NoticeEvent, PaneRuntime, Workspace } from '@shared/types'
+import type { NoticeEvent, PaneRuntime, TeamDoneEvent, Workspace } from '@shared/types'
 import { Paths } from '../paths'
 
 interface RemoteRecord {
@@ -53,6 +53,7 @@ export interface RemoteClientEvents {
   changed(): void
   ptyData(paneID: string, data: string): void
   notice(event: NoticeEvent): void
+  teamDone(event: TeamDoneEvent): void
 }
 
 /** "host", "host:porta" ou "[ipv6]:porta" → host e porta. */
@@ -310,6 +311,9 @@ export class RemoteClients {
         return
       case 'notice':
         this.events.notice(msg.n)
+        return
+      case 'teamDone':
+        this.events.teamDone(msg.e)
         return
       case 'res': {
         const p = c.pending.get(msg.id)

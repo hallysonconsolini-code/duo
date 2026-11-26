@@ -25,6 +25,11 @@ export interface Account {
   /** true = usa o ~/.claude padrão; false = diretório isolado com login próprio. */
   usesDefaultClaudeConfig: boolean
   webStoreID: string
+  /**
+   * Pasta de login fora da pasta de dados do Duo Next (conta importada do Duo Swift: o login
+   * continua em ~/Library/Application Support/Duo/Accounts/<id>/claude). Sem ela, vale a padrão.
+   */
+  claudeConfigPath?: string
 }
 
 export const accountPalette = ['#F59E0B', '#0EA5E9', '#A78BFA', '#34D399', '#F472B6', '#FB923C']
@@ -126,6 +131,15 @@ export interface NoticeEvent {
   workspaceName: string
 }
 
+/** A equipe de um workspace terminou (gerente encerrou o turno, ou todos pararam). */
+export interface TeamDoneEvent {
+  workspaceID: string
+  workspaceName: string
+  paneID: string
+  paneName: string
+  manager: boolean
+}
+
 /** Atualização disponível (electron-updater). */
 export interface UpdateInfo {
   version: string
@@ -136,6 +150,8 @@ export interface UpdateInfo {
 export interface AppState {
   /** Versão do app. */
   version: string
+  /** Mac, primeira abertura: há dados do Duo Swift para importar (ver swiftImportSummary). */
+  offerSwiftImport: boolean
   /** Versão nova encontrada, quando houver. */
   update?: UpdateInfo
   noticePrefs: NoticePrefs

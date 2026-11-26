@@ -1,7 +1,7 @@
 // Protocolo do Duo remoto: uma máquina anfitriã (roda os claude) e clientes que mostram e
 // controlam os mesmos painéis. WebSocket sobre TLS, mensagens JSON. Ver docs/remoto.md.
 import type { Edge } from './layout'
-import type { Catalog, NoticeEvent, OpenTeamRequest, PaneRuntime, SplitNode, Workspace } from './types'
+import type { Catalog, NoticeEvent, TeamDoneEvent, OpenTeamRequest, PaneRuntime, SplitNode, Workspace } from './types'
 
 export const REMOTE_PROTOCOL = 1
 export const DEFAULT_REMOTE_PORT = 47800
@@ -104,7 +104,10 @@ export type HostMessage =
   | { t: 'out'; p: string; d: string }
   | { t: 'res'; id: number; ok: true; r?: unknown }
   | { t: 'res'; id: number; ok: false; e: string }
+  /** "Painel terminou" (o cliente aplica as preferências dele). */
   | { t: 'notice'; n: NoticeEvent }
+  /** "Equipe terminou": o cliente toca o som e notifica pela regra e preferências dele. */
+  | { t: 'teamDone'; e: TeamDoneEvent }
   | { t: 'pong' }
   /** Motivo antes de fechar (token revogado, código errado, limite de tentativas). */
   | { t: 'bye'; reason: string }

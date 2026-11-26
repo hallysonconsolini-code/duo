@@ -28,7 +28,7 @@ import {
   type RemoteMethod,
   type RemoteSnapshot,
 } from '@shared/remote'
-import type { NoticeEvent, OpenTeamRequest } from '@shared/types'
+import type { NoticeEvent, OpenTeamRequest, TeamDoneEvent } from '@shared/types'
 import type { Cockpit } from '../cockpit'
 import { Paths } from '../paths'
 import { type HostCert, loadOrCreateCert } from './cert'
@@ -427,6 +427,10 @@ export class RemoteHost {
 
   notice(event: NoticeEvent): void {
     if (this.hasClients()) this.broadcast({ t: 'notice', n: event })
+  }
+
+  teamDone(event: TeamDoneEvent): void {
+    if (this.hasClients()) this.broadcast({ t: 'teamDone', e: event })
   }
 
   // MARK: Pedidos

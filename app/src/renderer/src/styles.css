@@ -146,3 +146,5 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; }
 .remote-dirs { display: flex; flex-direction: column; max-height: 280px; overflow: auto; }
 .remote-dirs button { text-align: left; padding: 4px 6px; border-radius: 4px; color: var(--soft); font-family: var(--duo-font-mono); font-size: 11px; }
 .remote-dirs button:hover { background: #1a1a1d; color: var(--text); }
+.swift-import h3 { margin: 12px 0 0; font-size: 13px; color: var(--soft); }
+.swift-notes { color: var(--soft); font-size: 12px; margin: 8px 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }

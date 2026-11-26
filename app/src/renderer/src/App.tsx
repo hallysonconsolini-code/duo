@@ -14,6 +14,7 @@ import { RolePicker, TeamSetup } from './TeamSetup'
 import { applyPtySize, fitTerminal, focusTerminal, pruneTerminals, terminalFor } from './terminals'
 import { DuoIcon } from './ui'
 import { RemoteScreen } from './RemoteScreen'
+import { SwiftImport } from './SwiftImport'
 import { UiGallery } from './ui/UiGallery'
 
 const empty: AppState = {
@@ -23,6 +24,7 @@ const empty: AppState = {
   ready: false,
   sidebarVisible: true,
   version: '',
+  offerSwiftImport: false,
   noticePrefs: DEFAULT_NOTICE_PREFS as NoticePrefs,
   remoteAccounts: [],
   host: { enabled: false, port: 0, name: '', listening: false, devices: [] },
@@ -47,6 +49,15 @@ export function App() {
   const [setup, setSetup] = useState<Setup>()
   const [settings, setSettings] = useState(false)
   const [remoteOpen, setRemoteOpen] = useState(false)
+  /** Importar do Duo Swift: aberto pelo menu Arquivo ou oferecido na primeira abertura. */
+  const [swiftOpen, setSwiftOpen] = useState(false)
+  const [swiftOffered, setSwiftOffered] = useState(false)
+  useEffect(() => {
+    if (state.offerSwiftImport && !swiftOffered) {
+      setSwiftOffered(true)
+      setSwiftOpen(true)
+    }
+  }, [state.offerSwiftImport, swiftOffered])
   // Abrir a tela de equipe fecha os Ajustes.
   useEffect(() => { if (setup) setSettings(false) }, [setup])
   /** Contadores de pedidos do menu do app para o botão de layout. */
@@ -77,6 +88,7 @@ export function App() {
     const offCatalog = window.duo.onCatalog(setCatalog)
     const offUI = window.duo.onUICommand((command) => {
       if (command === 'saveLayout') setLayoutNaming((n) => n + 1)
+      else if (command === 'swiftImport') setSwiftOpen(true)
       else if (command === 'toggleZoom') {
         const { focused, zoomed } = live.current
         setZoomed(zoomed ? undefined : focused)
@@ -146,7 +158,7 @@ export function App() {
   const selected = state.workspaces.find((w) => w.id === state.selectedID)
   const mod = isMac() ? '⌘' : 'Ctrl+'
   /** Nova equipe ou Ajustes ocupando a área central no lugar dos painéis. */
-  const screenOpen = !!setup || settings || remoteOpen
+  const screenOpen = !!setup || settings || remoteOpen || swiftOpen
 
   return (
     <div className="app">
@@ -275,6 +287,7 @@ export function App() {
           {state.ready && setup && (
             <TeamSetup state={state} catalog={catalog} workspaceID={setup.workspaceID} onClose={() => setSetup(undefined)} />
           )}
+          {state.ready && swiftOpen && <SwiftImport onClose={() => setSwiftOpen(false)} />}
           {state.ready && remoteOpen && <RemoteScreen state={state} onClose={() => setRemoteOpen(false)} />}
           {state.ready && settings && !setup && <Settings state={state} onClose={() => setSettings(false)} />}
           {state.ready && !screenOpen && !selected && (
