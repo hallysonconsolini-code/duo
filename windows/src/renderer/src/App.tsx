@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { type AppState, type PaneRuntime, type PaneSpec, type Workspace, statusLabel, zoneIDs } from '@shared/types'
 import { fitTerminal, focusTerminal, pruneTerminals, terminalFor } from './terminals'
+import { UiGallery } from './ui/UiGallery'
 
 const empty: AppState = { accounts: [], workspaces: [], runtime: {}, ready: false }
 
@@ -18,6 +19,8 @@ export function App() {
     const alive = new Set(state.workspaces.flatMap((w) => w.panes.map((p) => p.id)))
     pruneTerminals(alive)
   }, [state.workspaces])
+
+  if (window.duoUiGallery) return <UiGallery />
 
   const selected = state.workspaces.find((w) => w.id === state.selectedID)
 
