@@ -1,6 +1,19 @@
-# Duo para Windows
+# Duo (Electron): Mac e Windows
 
-Electron + React + TypeScript. Porte do app Mac (`../Sources/Duo`), que não é tocado por este código.
+Electron + React + TypeScript. Passa a ser o Duo do Mac e do Windows; o app Swift (`../Sources/Duo`) será aposentado depois. Este código não toca nele.
+
+## Transição no Mac
+Os dois apps podem ficar instalados juntos:
+
+| | App Swift | App Electron no Mac | App Electron no Windows |
+| --- | --- | --- | --- |
+| Nome | Duo | Duo Next | Duo |
+| `appId` | `local.duo.claude` | `io.duo.next` | `com.hallysonconsolini.duo` |
+| Dados | `~/Library/Application Support/Duo` | `~/Library/Application Support/Duo Next` | `%APPDATA%\Duo` |
+
+- No Mac, os dados do app e o perfil do navegador (cookies, `localStorage`, painéis do claude.ai) ficam em `Duo Next`. O app nunca deve gravar na pasta `Duo`.
+- Nada é migrado da pasta do app Swift. Contas, equipes e papéis começam do zero, e as contas extras pedem login de novo.
+- Versões de desenvolvimento anteriores a esta mudança gravavam o perfil do navegador dentro da pasta `Duo`.
 
 ## Rodar em desenvolvimento
 Requisitos:
@@ -9,19 +22,19 @@ Requisitos:
 - Claude Code instalado e com login feito.
 
 ```
-cd windows
+cd app
 npm ci
 npm run dev
 ```
 
-O `dev` também roda no Mac, como teste de fumaça. Lá, os dados ficam em uma pasta separada (`Duo Windows Dev`).
+No Mac, o `dev` usa a mesma pasta de dados do app instalado (`Duo Next`). Para testar sem mexer nela, use `DUO_DATA_DIR`.
 
 ### Problema do npm 11 e o `scripts/dev-deps.mjs`
 O npm 11, ou um npm com `ignore-scripts`, pode não rodar os scripts de instalação das dependências. Além disso, o `electron` 45 não tem script de instalação: o binário é baixado à parte. Os sintomas são:
 - falta o binário do Electron depois do `npm ci`;
 - no macOS e no Linux, o `spawn-helper` do `node-pty` fica sem permissão de execução e os painéis não abrem.
 
-O `scripts/dev-deps.mjs` roda sozinho antes do `npm run dev` (`predev`). Ele baixa o Electron, se faltar, e fora do Windows torna o `spawn-helper` executável. Ele não roda antes de `build` nem de `dist`. Para rodar à mão:
+O `scripts/dev-deps.mjs` roda sozinho antes do `npm run dev` (`predev`). Ele baixa o Electron, se faltar, e fora do Windows torna o `spawn-helper` executável. Ele também roda dentro do `dist:mac` (sem o `spawn-helper` executável, os painéis do app empacotado não abrem). Não roda antes de `build`, `dist` nem `dist:win`. Para rodar à mão:
 
 ```
 node scripts/dev-deps.mjs
@@ -33,7 +46,9 @@ Se quiser abrir o app compilado sem passar pelo `dev` e o Electron não estiver 
 - `npm run dev`: abre o app em desenvolvimento.
 - `npm run typecheck`: TypeScript do main/preload e do renderer.
 - `npm run build`: compila para `out/`.
-- `npm run dist`: compila e gera o instalador.
+- `npm run dist:win`: compila e gera o instalador do Windows.
+- `npm run dist:mac`: compila e gera os `.dmg` do Mac.
+- `npm run dist`: o mesmo que `dist:win`.
 
 ## Gerar o .exe
 ```
@@ -49,14 +64,34 @@ npm run dist
 - O `npmRebuild` está desligado: o `node-pty` usa o binário pronto para `win32-x64`.
 - O caminho oficial é gerar no Windows (ou no CI). No Mac, só a versão descompactada (`electron-builder --win --x64 --dir`) foi testada.
 
+## Gerar o .dmg (Mac)
+```
+npm ci
+npm run typecheck
+npm run dist:mac
+```
+
+- Configuração: `electron-builder.mac.yml`, que estende o `electron-builder.yml`.
+- Saída: `release/Duo-Next-<versão>-arm64.dmg` e `release/Duo-Next-<versão>-x64.dmg`.
+- Assinatura ad-hoc, sem certificado e sem notarização, como no app Swift. Em outro Mac, a primeira abertura precisa ser liberada em Ajustes do Sistema > Privacidade e Segurança > "Abrir mesmo assim".
+- Usa o ícone padrão do Electron.
+- Não há atualização automática no Mac.
+
 ## CI (GitHub Actions)
-Arquivo: `../.github/workflows/windows.yml`.
-- Roda em `windows-latest`, com Node 20: `npm ci`, `npm run typecheck` e `npm run dist`.
-- Dispara em push na `main` e em branches `duo/*-windows*`, quando há mudança em `windows/**`.
+Arquivo: `../.github/workflows/app.yml`, com um job para cada sistema.
+
+**Windows**
+- Roda em `windows-latest`, com Node 22: `npm ci`, `npm run typecheck` e `npm run dist`.
+- Dispara em push na `main` e em branches `duo/*-windows*` e `duo/*-app*`, quando há mudança em `app/**`.
 - Também dispara em tags `v*`. Nesse caso o GitHub ignora o filtro de pastas, então qualquer tag `v*` gera o build.
 - O instalador fica no artifact `duo-windows`, na página da execução (aba Actions).
-- O CI usa Node 22 (o `electron` 45 pede 22.12 ou mais novo).
+- O Node 22 é necessário porque o `electron` 45 pede 22.12 ou mais novo.
 - Em tag `v*`, a versão do app segue a tag, e o CI anexa o `.exe`, o `.blockmap` e o `latest.yml` à release dessa tag, criada pelo `scripts/release.sh` do Mac. Ele espera a release existir por até 10 minutos e não cria release nem tag.
+
+**Mac**
+- Roda em `macos-latest`, com os mesmos gatilhos: `npm ci`, `npm run typecheck` e `npm run dist:mac`.
+- Os `.dmg` ficam no artifact `duo-next-mac`.
+- Em tag `v*`, o `.dmg` **não** é anexado à release. O updater do app Swift pega o primeiro `.dmg` que encontrar e instalaria o app errado. Há um TODO no workflow para quando o Swift for aposentado.
 
 ## Atualização automática
 - O app instalado procura versão nova 3s depois de abrir e em Ajuda > Procurar atualizações… (electron-updater, GitHub Releases de `hallysonconsolini-code/duo`).
@@ -100,13 +135,13 @@ Arquivo: `../.github/workflows/windows.yml`.
 - `src/shared`: tipos, papéis, equipes e `layout.ts` (árvore de zonas e grid, porte puro de SplitLayout/GridLayout). O renderer só usa `import type` de `roles.ts`/`teams.ts`.
 
 ## Variáveis de depuração
-**Atenção:** só `DUO_DEV_INPUT` e `DUO_DEV_CDP` são bloqueadas no app empacotado. As outras três ainda funcionam no app instalado. Trate todas como ferramentas de desenvolvimento.
+No app empacotado, só a `DUO_DATA_DIR` vale. O main ignora as outras variáveis de depuração.
 
 | Variável | O que faz | No app empacotado |
 | --- | --- | --- |
-| `DUO_DATA_DIR=<pasta>` | Troca a pasta de dados. Use uma pasta temporária nos testes. O padrão é `%APPDATA%\Duo` (fora do Windows, `Duo Windows Dev`). | Funciona |
-| `DUO_SNAPSHOT=<arquivo.png>` | Salva um PNG só da janela do Duo. `DUO_SNAPSHOT_DELAY` define a espera em segundos (padrão 6). | Funciona |
-| `DUO_UI_GALLERY=1` | Abre a galeria de componentes no lugar do app. | Funciona |
+| `DUO_DATA_DIR=<pasta>` | Troca a pasta de dados. Use uma pasta temporária nos testes. O padrão é `%APPDATA%\Duo` no Windows e `Duo Next` no Mac. No Mac, o perfil do navegador acompanha essa pasta. | Funciona |
+| `DUO_SNAPSHOT=<arquivo.png>` | Salva um PNG só da janela do Duo. `DUO_SNAPSHOT_DELAY` define a espera em segundos (padrão 6). | Ignorada |
+| `DUO_UI_GALLERY=1` | Abre a galeria de componentes no lugar do app. | Ignorada |
 | `DUO_DEV_INPUT=1` | Libera `POST /dev/input` na ponte, que digita bytes crus em um painel. | Ignorada |
 | `DUO_DEV_CDP=<porta>` | Abre o DevTools Protocol em `127.0.0.1`, para testes automatizados. | Ignorada |
 

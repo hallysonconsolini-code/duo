@@ -7,9 +7,7 @@ files:
   - out/**
   - package.json
   - "!node_modules/node-pty/build/**"
-  - "!node_modules/node-pty/prebuilds/darwin-*/**"
   - "!node_modules/node-pty/prebuilds/linux-*/**"
-  - "!node_modules/node-pty/prebuilds/win32-arm64/**"
   - "!node_modules/node-pty/**/*.pdb"
 # Sons dos avisos fora do asar: no app empacotado ficam em process.resourcesPath/sounds.
 extraResources:
@@ -17,9 +15,14 @@ extraResources:
     to: sounds
 asarUnpack:
   - node_modules/node-pty/**
-# node-pty já traz o binário win32-x64 (N-API) em prebuilds/; não recompilar no Mac.
+# node-pty já traz os binários (N-API) em prebuilds/; não recompilar.
 npmRebuild: false
+# Esta é a configuração do Windows. A do Mac está em electron-builder.mac.yml, que estende esta.
 win:
+  # Somados à lista "files" de cima.
+  files:
+    - "!node_modules/node-pty/prebuilds/darwin-*/**"
+    - "!node_modules/node-pty/prebuilds/win32-arm64/**"
   target:
     - target: nsis
       arch: [x64]
