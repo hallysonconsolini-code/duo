@@ -471,21 +471,5 @@ function AccountPicker(props: { accounts: AccountInfo[]; value?: string; onChang
   )
 }
 
-/** Painel aberto como novo membro: escolhe o papel antes de o claude iniciar. */
-export function RolePicker(props: { paneID: string; catalog: Catalog }) {
-  return (
-    <div className="picker">
-      <p>Papel deste membro</p>
-      <div className="row wrap">
-        {props.catalog.roles.map((r) => (
-          <button key={r.id} className="ghost" style={{ color: r.colorHex }} onClick={() => void window.duo.chooseRole(props.paneID, r.id)}>
-            {r.title}
-          </button>
-        ))}
-        <button className="ghost" onClick={() => void window.duo.chooseRole(props.paneID, null)}>
-          Sem papel
-        </button>
-      </div>
-    </div>
-  )
-}
+// O App.tsx importa o RolePicker daqui.
+export { RolePicker } from './RolePicker'
