@@ -118,3 +118,22 @@
 .st-path { overflow-wrap: anywhere; user-select: text; }
 .st-notices { padding: 0; }
 .st-sound { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+
+/* ---- Escolha de papel dentro do painel ---- */
+.rp { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 2px; padding: 12px 8px; outline: none; background: var(--duo-bg);
+  font-family: var(--duo-font-mono); font-size: 11px; color: var(--duo-soft); user-select: none; }
+.rp > * { width: 100%; max-width: 300px; flex: none; }
+.rp-title { padding: 0 10px 6px; }
+/* Não cabe: a lista rola e o título e a dica ficam fixos. */
+.rp > .rp-list { display: flex; flex-direction: column; gap: 2px; flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.rp-row { display: flex; align-items: center; gap: 8px; flex: none; padding: 6px 10px; border: 1px solid transparent;
+  border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.rp-row[aria-selected='true'] { background: var(--duo-bar); border-color: var(--duo-pane-border); color: var(--duo-text); }
+.rp:focus-within .rp-row[aria-selected='true'] { background: color-mix(in srgb, var(--duo-accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--duo-accent) 45%, transparent); }
+.rp-row strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; }
+.rp-number { width: 12px; flex: none; color: var(--duo-faint); }
+.rp-plain-icon { display: grid; place-items: center; width: 18px; height: 14.4px; flex: none; color: var(--duo-dim); }
+.rp-subtitle { font-size: 10px; color: var(--duo-faint); }
+.rp-hint { padding: 8px 10px 0; font-size: 10px; color: var(--duo-faint); }

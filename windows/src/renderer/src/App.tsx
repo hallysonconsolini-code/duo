@@ -503,7 +503,7 @@ function PaneView(props: {
         </button>
       </div>
       {pane.awaitingRole ? (
-        <RolePicker paneID={pane.id} catalog={props.catalog} />
+        <RolePicker paneID={pane.id} catalog={props.catalog} onFocus={props.onFocus} />
       ) : pane.kind === 'claude' ? (
         <div className={`pane-body${dropping ? ' pane-drop' : ''}`} ref={slot} {...drop} />
       ) : props.webStoreID ? (

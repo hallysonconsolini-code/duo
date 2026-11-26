@@ -84,4 +84,5 @@ const api: DuoAPI = {
 }
 
 contextBridge.exposeInMainWorld('duo', api)
+// O main apaga DUO_UI_GALLERY no app empacotado (ver index.ts).
 contextBridge.exposeInMainWorld('duoUiGallery', process.env.DUO_UI_GALLERY === '1')

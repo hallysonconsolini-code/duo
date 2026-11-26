@@ -112,7 +112,7 @@ function createWindow(): void {
 /** Depuração: com DUO_SNAPSHOT=/caminho.png, salva um PNG da janela após DUO_SNAPSHOT_DELAY s (padrão 6). */
 function scheduleSnapshot(target: BrowserWindow): void {
   const path = process.env.DUO_SNAPSHOT
-  if (!path) return
+  if (!path || app.isPackaged) return
   const delay = Number(process.env.DUO_SNAPSHOT_DELAY ?? '') || 6
   setTimeout(async () => {
     if (target.isDestroyed()) return
@@ -267,6 +267,12 @@ function registerIPC(): void {
   })
   ipcMain.handle(IPC.closePane, (_e, paneID: string) => cockpit.closePane(paneID))
   ipcMain.handle(IPC.restartPane, (_e, paneID: string, resume: boolean) => cockpit.restartPane(paneID, resume))
+}
+
+// Variáveis de depuração não valem no app empacotado (DUO_DATA_DIR continua valendo).
+// Apagar aqui também tira do preload, que herda o ambiente do main.
+if (app.isPackaged) {
+  for (const key of ['DUO_SNAPSHOT', 'DUO_SNAPSHOT_DELAY', 'DUO_UI_GALLERY', 'DUO_DEV_INPUT', 'DUO_DEV_CDP']) delete process.env[key]
 }
 
 // Só em desenvolvimento: DUO_DEV_CDP=<porta> abre o DevTools Protocol (testes automatizados).

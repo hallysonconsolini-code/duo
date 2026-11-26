@@ -112,15 +112,7 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; }
 .term-host { position: absolute; inset: 4px 0 0 6px; }
 .term-host .xterm { height: 100%; }
 .pane-bar .role { font-weight: 600; }
-select { background: #17171a; color: var(--text); border: 1px solid #2a2a2e; border-radius: 6px; height: 26px; padding: 0 6px; font: inherit; }
-.setup { flex: 1; overflow: auto; padding: 32px 40px; display: flex; flex-direction: column; gap: 10px; max-width: 860px; }
-.setup h2 { margin: 0 0 8px; font-size: 18px; }
-.row { display: flex; align-items: center; gap: 8px; }
-.row.wrap { flex-wrap: wrap; }
-.label { width: 110px; color: var(--soft); flex: none; }
-.mono { font-family: Consolas, Menlo, monospace; color: var(--soft); }
 .primary:disabled { opacity: 0.4; cursor: default; }
-.picker { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--soft); }
 .content { position: relative; }
 .ws-layer { position: absolute; inset: 0; display: flex; }
 .ws-layer-hidden { visibility: hidden; pointer-events: none; }
