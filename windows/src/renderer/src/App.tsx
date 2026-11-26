@@ -3,6 +3,7 @@ import type { AppState, Catalog, PaneRuntime, PaneSpec, Workspace } from '@share
 import { statusLabel } from '@shared/types'
 import { type PaneDragHandlers, PaneGrid } from './layout/PaneGrid'
 import { LayoutPicker } from './layout/LayoutPicker'
+import { Settings } from './Settings'
 import { RolePicker, TeamSetup } from './TeamSetup'
 import { fitTerminal, focusTerminal, pruneTerminals, terminalFor } from './terminals'
 import { DuoIcon } from './ui'
@@ -21,6 +22,9 @@ export function App() {
   const [catalog, setCatalog] = useState<Catalog>(emptyCatalog)
   const [focused, setFocused] = useState<string>()
   const [setup, setSetup] = useState<Setup>()
+  const [settings, setSettings] = useState(false)
+  // Abrir a tela de equipe fecha os Ajustes.
+  useEffect(() => { if (setup) setSettings(false) }, [setup])
   /** Contadores de pedidos do menu do app para o botão de layout. */
   const [layoutOpen, setLayoutOpen] = useState(0)
   const [layoutNaming, setLayoutNaming] = useState(0)
@@ -63,6 +67,8 @@ export function App() {
   if (window.duoUiGallery) return <UiGallery />
 
   const selected = state.workspaces.find((w) => w.id === state.selectedID)
+  /** Nova equipe ou Ajustes ocupando a área central no lugar dos painéis. */
+  const screenOpen = !!setup || settings
 
   return (
     <div className="app">
@@ -77,7 +83,7 @@ export function App() {
         <span className="titlebar-name">Duo</span>
         <div className="spacer" />
         <LayoutPicker
-          ws={setup ? undefined : selected}
+          ws={screenOpen ? undefined : selected}
           layouts={catalog.layouts}
           openRequest={layoutOpen}
           namingRequest={layoutNaming}
@@ -93,9 +99,10 @@ export function App() {
         {state.workspaces.map((ws) => (
           <div
             key={ws.id}
-            className={`tab ${ws.id === state.selectedID && !setup ? 'tab-on' : ''}`}
+            className={`tab ${ws.id === state.selectedID && !screenOpen ? 'tab-on' : ''}`}
             onClick={() => {
               setSetup(undefined)
+              setSettings(false)
               void window.duo.selectWorkspace(ws.id)
             }}
             title={ws.directory}
@@ -117,7 +124,16 @@ export function App() {
           +
         </button>
         <div className="spacer" />
-        {selected && !setup && (
+        <button
+          className="ghost"
+          onClick={() => {
+            setSetup(undefined)
+            setSettings(true)
+          }}
+        >
+          Ajustes
+        </button>
+        {selected && !screenOpen && (
           <>
             <button className="ghost" onClick={() => setSetup({ workspaceID: selected.id })}>
               + Equipe aqui
@@ -130,14 +146,15 @@ export function App() {
       </nav>
       <div className="body">
         {state.sidebarVisible && (
-          <Sidebar state={state} catalog={catalog} ws={setup ? undefined : selected} focused={focused} onFocus={setFocused} />
+          <Sidebar state={state} catalog={catalog} ws={screenOpen ? undefined : selected} focused={focused} onFocus={setFocused} />
         )}
         <main className="content">
           {!state.ready && <div className="empty">Iniciando…</div>}
           {state.ready && setup && (
             <TeamSetup state={state} catalog={catalog} workspaceID={setup.workspaceID} onClose={() => setSetup(undefined)} />
           )}
-          {state.ready && !setup && !selected && (
+          {state.ready && settings && !setup && <Settings state={state} onClose={() => setSettings(false)} />}
+          {state.ready && !screenOpen && !selected && (
             <div className="empty">
               <p>Nenhum workspace aberto.</p>
               <button className="primary" onClick={() => setSetup({})}>
@@ -145,7 +162,7 @@ export function App() {
               </button>
             </div>
           )}
-          {state.ready && !setup && selected && (
+          {state.ready && !screenOpen && selected && (
             <WorkspaceView ws={selected} state={state} catalog={catalog} focused={focused} onFocus={setFocused} />
           )}
         </main>
