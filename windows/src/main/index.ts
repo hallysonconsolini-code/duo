@@ -213,7 +213,7 @@ function registerIPC(): void {
   ipcMain.handle(IPC.installUpdate, () => updater.prompt())
   ipcMain.on(IPC.ptyInput, (_e, paneID: string, data: string) => cockpit.terminals.get(paneID)?.input(data))
   ipcMain.on(IPC.ptyResize, (_e, paneID: string, cols: number, rows: number) =>
-    cockpit.terminals.get(paneID)?.resize(cols, rows),
+    cockpit.terminals.get(paneID)?.setSize('local', cols, rows),
   )
   ipcMain.handle(IPC.ptySnapshot, (_e, paneID: string) => cockpit.terminals.get(paneID)?.snapshot() ?? '')
   ipcMain.handle(IPC.getCatalog, () => cockpit.catalog())

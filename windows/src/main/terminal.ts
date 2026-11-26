@@ -220,13 +220,46 @@ export class TerminalSession extends EventEmitter {
     this.emit('data', data)
   }
 
-  /** Teclas vindas da view. */
-  input(data: string): void {
+  /**
+   * Regra de tamanho com várias telas (a janela local e cada cliente remoto): cada tela informa
+   * o tamanho que tem para o painel, e o PTY usa o tamanho da última tela que digitou nele
+   * (como o tmux com window-size latest). As outras telas mostram o mesmo tamanho, cortado ou
+   * com sobra. Sem entrada ainda, vale a primeira tela que informou um tamanho.
+   */
+  private sizes = new Map<string, { cols: number; rows: number }>()
+  private owner?: string
+
+  get size(): { cols: number; rows: number } {
+    return { cols: this.cols, rows: this.rows }
+  }
+
+  /** Teclas vindas de uma tela (`source`: "local" ou o id do dispositivo remoto). */
+  input(data: string, source = 'local'): void {
+    if (this.owner !== source && this.sizes.has(source)) {
+      this.owner = source
+      this.applySize(this.sizes.get(source)!)
+    }
     this.proc?.write(data)
   }
 
-  resize(cols: number, rows: number): void {
-    if (cols < 2 || rows < 2 || (cols === this.cols && rows === this.rows)) return
+  /** Tamanho que uma tela tem para este painel. */
+  setSize(source: string, cols: number, rows: number): void {
+    if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 2 || cols > 1000 || rows > 500) return
+    this.sizes.set(source, { cols, rows })
+    if (this.owner === undefined || !this.sizes.has(this.owner)) this.owner = source
+    if (this.owner === source) this.applySize({ cols, rows })
+  }
+
+  /** A tela saiu (cliente desconectou): o tamanho volta para outra tela que ainda mostra o painel. */
+  dropSource(source: string): void {
+    if (!this.sizes.delete(source) || this.owner !== source) return
+    const next = this.sizes.has('local') ? 'local' : this.sizes.keys().next().value
+    this.owner = next
+    if (next) this.applySize(this.sizes.get(next)!)
+  }
+
+  private applySize({ cols, rows }: { cols: number; rows: number }): void {
+    if (cols === this.cols && rows === this.rows) return
     this.cols = cols
     this.rows = rows
     this.screen.resize(cols, rows)
@@ -235,6 +268,7 @@ export class TerminalSession extends EventEmitter {
     } catch {
       // o processo pode ter acabado de sair
     }
+    this.emit('change')
   }
 
   /** Estado completo da tela em sequências VT, para uma view nova começar igual. */

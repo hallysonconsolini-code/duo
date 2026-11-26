@@ -11,7 +11,7 @@ import { type PaneDragHandlers, PaneGrid } from './layout/PaneGrid'
 import { LayoutPicker } from './layout/LayoutPicker'
 import { Settings } from './Settings'
 import { RolePicker, TeamSetup } from './TeamSetup'
-import { fitTerminal, focusTerminal, pruneTerminals, terminalFor } from './terminals'
+import { applyPtySize, fitTerminal, focusTerminal, pruneTerminals, terminalFor } from './terminals'
 import { DuoIcon } from './ui'
 import { UiGallery } from './ui/UiGallery'
 
@@ -446,6 +446,8 @@ function PaneView(props: {
   useEffect(() => {
     if (props.focused) focusTerminal(pane.id)
   }, [props.focused, pane.id])
+
+  useEffect(() => applyPtySize(pane.id, runtime?.cols, runtime?.rows), [pane.id, runtime?.cols, runtime?.rows])
 
   const status = runtime?.status ?? 'starting'
   const role = pane.role

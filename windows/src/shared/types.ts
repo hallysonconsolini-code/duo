@@ -58,6 +58,8 @@ export interface PaneSpec {
 }
 
 export interface Workspace {
+  /** Só no cliente: workspace de outra máquina (Duo remoto). */
+  remote?: import('./remote').RemoteTag
   id: string
   name: string
   directory: string
@@ -69,6 +71,9 @@ export interface Workspace {
 /** Estado vivo de um painel Claude Code, mandado ao renderer. */
 export interface PaneRuntime {
   status: PaneStatus
+  /** Tamanho real do PTY (regra de tamanho com várias telas: ver docs/remoto.md). */
+  cols: number
+  rows: number
   title: string
   /** Modelo pedido (alias em --model). */
   requestedModel?: string
@@ -139,6 +144,12 @@ export interface AppState {
   selectedID?: string
   /** Barra lateral visível (lembrada entre aberturas). */
   sidebarVisible: boolean
+  /** Contas dos anfitriões conectados (para nome e cor dos painéis remotos). */
+  remoteAccounts: { id: string; name: string; colorHex: string; hostID: string }[]
+  /** Modo anfitrião deste Duo. */
+  host: import('./remote').HostStatus
+  /** Anfitriões salvos neste Duo (modo cliente). */
+  remotes: import('./remote').RemoteHostStatus[]
   runtime: Record<string, PaneRuntime>
   ready: boolean
 }
@@ -208,3 +219,6 @@ export interface NewMemberRequest {
   /** true = a conta seguinte à do painel em foco (⌘⇧T). */
   otherAccount?: boolean
 }
+
+/** O que o Cockpit sabe sozinho; o resto do AppState (remoto, atualização) entra no index. */
+export type LocalState = Omit<AppState, 'host' | 'remotes' | 'remoteAccounts' | 'update'>

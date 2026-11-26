@@ -119,7 +119,6 @@ export function terminalFor(paneID: string): Entry {
   term.open(host)
   // O Claude Code manda BEL ao terminar; o Duo vai ter o próprio som.
   term.onData((data) => window.duo.ptyInput(paneID, data))
-  term.onResize(({ cols, rows }) => window.duo.ptyResize(paneID, cols, rows))
   entry = { term, fit, host, pending: [], mouseDown: false, lastMouseUp: 0 }
   entries.set(paneID, entry)
   guardClipboard(paneID, entry)
@@ -145,8 +144,11 @@ export function pruneTerminals(alive: Set<string>): void {
 export function fitTerminal(paneID: string): void {
   const entry = entries.get(paneID)
   if (!entry || !entry.host.isConnected || entry.host.clientWidth === 0) return
+  // Esta tela só informa o tamanho que tem; o tamanho real do PTY vem do estado (applyPtySize),
+  // porque com várias telas vale a última que digitou (ver docs/remoto.md).
   try {
-    entry.fit.fit()
+    const dims = entry.fit.proposeDimensions()
+    if (dims && dims.cols > 1 && dims.rows > 1) window.duo.ptyResize(paneID, dims.cols, dims.rows)
   } catch {
     // container ainda sem tamanho
   }
@@ -154,4 +156,11 @@ export function fitTerminal(paneID: string): void {
 
 export function focusTerminal(paneID: string): void {
   entries.get(paneID)?.term.focus()
+}
+
+/** Aplica o tamanho real do PTY (do estado) ao xterm desta tela. */
+export function applyPtySize(paneID: string, cols?: number, rows?: number): void {
+  const entry = entries.get(paneID)
+  if (!entry || !cols || !rows) return
+  if (entry.term.cols !== cols || entry.term.rows !== rows) entry.term.resize(cols, rows)
 }
