@@ -13,8 +13,9 @@ import { Settings } from './Settings'
 import { RolePicker, TeamSetup } from './TeamSetup'
 import { applyPtySize, fitTerminal, focusTerminal, pruneTerminals, terminalFor } from './terminals'
 import { DuoIcon } from './ui'
-import { RemoteScreen } from './RemoteScreen'
 import { SwiftImport } from './SwiftImport'
+import { RemoteBadge } from './remote/status'
+import { useRemoteCatalogs } from './remote/useRemoteCatalogs'
 import { UiGallery } from './ui/UiGallery'
 
 const empty: AppState = {
@@ -48,7 +49,6 @@ export function App() {
   const [focused, setFocused] = useState<string>()
   const [setup, setSetup] = useState<Setup>()
   const [settings, setSettings] = useState(false)
-  const [remoteOpen, setRemoteOpen] = useState(false)
   /** Importar do Duo Swift: aberto pelo menu Arquivo ou oferecido na primeira abertura. */
   const [swiftOpen, setSwiftOpen] = useState(false)
   const [swiftOffered, setSwiftOffered] = useState(false)
@@ -66,6 +66,7 @@ export function App() {
   /** Painel em zoom (Ctrl+Enter / ⌘↩). */
   const [zoomed, setZoomed] = useState<string>()
   const notices = useNotices()
+  const remoteCatalogs = useRemoteCatalogs(state)
 
   // Os handlers de eventos do main leem o estado atual por aqui.
   const live = useRef({ state, focused, setup, settings, zoomed })
@@ -77,7 +78,6 @@ export function App() {
     if (!ws) return
     setSetup(undefined)
     setSettings(false)
-    setRemoteOpen(false)
     if (live.current.zoomed && live.current.zoomed !== paneID) setZoomed(undefined)
     if (live.current.state.selectedID !== ws.id) void window.duo.selectWorkspace(ws.id)
     setFocused(paneID)
@@ -158,7 +158,10 @@ export function App() {
   const selected = state.workspaces.find((w) => w.id === state.selectedID)
   const mod = isMac() ? '⌘' : 'Ctrl+'
   /** Nova equipe ou Ajustes ocupando a área central no lugar dos painéis. */
-  const screenOpen = !!setup || settings || remoteOpen || swiftOpen
+  const screenOpen = !!setup || settings || swiftOpen
+  /** Workspace de um anfitrião usa os papéis e layouts de lá. */
+  const catalogFor = (ws?: Workspace): Catalog =>
+    ws?.remote ? (remoteCatalogs[ws.remote.hostID] ?? emptyCatalog) : catalog
 
   return (
     <div className="app">
@@ -180,7 +183,8 @@ export function App() {
         <div className="spacer" />
         <LayoutPicker
           ws={screenOpen ? undefined : selected}
-          layouts={catalog.layouts}
+          // Os modelos de um anfitrião são só de leitura aqui: sem o botão de apagar.
+          layouts={selected?.remote ? catalogFor(selected).layouts.map((l) => ({ ...l, builtIn: true })) : catalog.layouts}
           openRequest={layoutOpen}
           namingRequest={layoutNaming}
         />
@@ -202,17 +206,12 @@ export function App() {
             onClick={() => {
               setSetup(undefined)
               setSettings(false)
-              setRemoteOpen(false)
               void window.duo.selectWorkspace(ws.id)
             }}
             title={ws.directory}
           >
             <span>{ws.name}</span>
-            {ws.remote && (
-              <span className={`tab-host${ws.remote.connected ? '' : ' tab-host-off'}`} title={ws.remote.connected ? 'conectado' : 'sem conexão'}>
-                {ws.remote.hostName}
-              </span>
-            )}
+            {ws.remote && <RemoteBadge tag={ws.remote} hosts={state.remotes} />}
             <button
               className="tab-close"
               title="Fechar workspace"
@@ -233,29 +232,16 @@ export function App() {
           className="ghost"
           onClick={() => {
             setSetup(undefined)
-            setRemoteOpen(false)
             setSettings(true)
           }}
         >
           Ajustes
         </button>
-        <button
-          className="ghost"
-          onClick={() => {
-            setSetup(undefined)
-            setSettings(false)
-            setRemoteOpen(true)
-          }}
-        >
-          Remoto
-        </button>
         {selected && !screenOpen && (
           <>
-            {!selected.remote && (
-              <button className="ghost" onClick={() => setSetup({ workspaceID: selected.id })}>
-                + Equipe aqui
-              </button>
-            )}
+            <button className="ghost" onClick={() => setSetup({ workspaceID: selected.id })}>
+              + Equipe aqui
+            </button>
             <button className="ghost" onClick={() => void window.duo.newMember({ workspaceID: selected.id, focusedPaneID: focused })}>
               + Membro
             </button>
@@ -264,7 +250,7 @@ export function App() {
       </nav>
       <div className="body">
         {state.sidebarVisible && (
-          <Sidebar state={state} catalog={catalog} ws={screenOpen ? undefined : selected} focused={focused} onFocus={reveal} />
+          <Sidebar state={state} catalog={catalogFor(selected)} ws={screenOpen ? undefined : selected} focused={focused} onFocus={reveal} />
         )}
         <main className="content">
           {/* Todos os workspaces ficam montados (escondidos): terminais e claude.ai não recarregam. */}
@@ -274,7 +260,7 @@ export function App() {
                 <WorkspaceView
                   ws={ws}
                   state={state}
-                  catalog={catalog}
+                  catalog={catalogFor(ws)}
                   focused={focused}
                   zoomed={zoomed}
                   onFocus={setFocused}
@@ -285,10 +271,16 @@ export function App() {
           <NoticeStack items={notices.items} onDismiss={notices.dismiss} onOpen={reveal} />
           {!state.ready && <div className="empty">Iniciando…</div>}
           {state.ready && setup && (
-            <TeamSetup state={state} catalog={catalog} workspaceID={setup.workspaceID} onClose={() => setSetup(undefined)} />
+            <TeamSetup
+              key={setup.workspaceID ?? 'nova'}
+              state={state}
+              catalog={catalog}
+              remoteCatalogs={remoteCatalogs}
+              workspaceID={setup.workspaceID}
+              onClose={() => setSetup(undefined)}
+            />
           )}
           {state.ready && swiftOpen && <SwiftImport onClose={() => setSwiftOpen(false)} />}
-          {state.ready && remoteOpen && <RemoteScreen state={state} onClose={() => setRemoteOpen(false)} />}
           {state.ready && settings && !setup && <Settings state={state} onClose={() => setSettings(false)} />}
           {state.ready && !screenOpen && !selected && (
             <div className="empty">
@@ -375,6 +367,8 @@ function AddPaneMenu(props: { ws: Workspace; state: AppState }) {
     setOpen(false)
     void run()
   }
+  const hostID = props.ws.remote?.hostID
+  const accounts = hostID ? props.state.remoteAccounts.filter((a) => a.hostID === hostID) : props.state.accounts
   return (
     <div className="add-pane" ref={root}>
       <button className="add-pane-btn" title="Novo painel" onClick={() => setOpen(!open)}>
@@ -382,13 +376,13 @@ function AddPaneMenu(props: { ws: Workspace; state: AppState }) {
       </button>
       {open && (
         <div className="add-pane-menu">
-          {props.state.accounts.map((a) => (
+          {accounts.map((a) => (
             <button key={`c-${a.id}`} onClick={() => pick(() => window.duo.addPane(props.ws.id, a.id))}>
               Claude Code — {a.name}
             </button>
           ))}
-          <div className="add-pane-sep" />
-          {props.state.accounts.map((a) => (
+          {!hostID && <div className="add-pane-sep" />}
+          {!hostID && accounts.map((a) => (
             <button key={`w-${a.id}`} onClick={() => pick(() => window.duo.addWebPane(props.ws.id, a.id))}>
               claude.ai — {a.name}
             </button>
@@ -422,6 +416,7 @@ function WorkspaceView(props: {
           webStoreID={accountOf(state, pane.accountID)?.webStoreID}
           runtime={state.runtime[pane.id]}
           catalog={props.catalog}
+          remoteBadge={props.ws.remote && <RemoteBadge tag={props.ws.remote} hosts={state.remotes} />}
           accountName={accountOf(state, pane.accountID)?.name ?? '?'}
           accountColor={accountOf(state, pane.accountID)?.colorHex ?? '#B6B7C0'}
           focused={props.focused === pane.id}
@@ -440,6 +435,7 @@ function PaneView(props: {
   webStoreID?: string
   runtime?: PaneRuntime
   catalog: Catalog
+  remoteBadge?: React.ReactNode
   accountName: string
   accountColor: string
   focused: boolean
@@ -506,6 +502,7 @@ function PaneView(props: {
       <div className="pane-bar" onPointerDown={props.drag.onBarPointerDown}>
         <span className={`dot ${pane.kind === 'web' ? 'dot-web' : `dot-${status}`}`} title={statusLabel[status]} />
         <strong>{pane.name}</strong>
+        {props.remoteBadge}
         {role && (
           <span className="role" style={{ color: role.colorHex }}>
             {role.short}

@@ -1,0 +1,54 @@
+/* Duo remoto: Ajustes > Remoto, navegador de pastas e marca de remoto. */
+.remote-badge { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+
+.remote-settings { display: flex; flex-direction: column; padding-bottom: 16px; }
+.remote-side { padding: 12px 16px 0; }
+.remote-status { display: flex; align-items: center; gap: 8px; }
+.remote-fields { display: flex; flex-wrap: wrap; gap: 20px; }
+.remote-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.remote-danger { color: var(--duo-accent); }
+.remote-ok { color: var(--duo-green); }
+
+.remote-pairing { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.remote-code { font-family: var(--duo-font-mono); font-size: 48px; font-weight: 700; line-height: 1.1; letter-spacing: 6px;
+  color: var(--duo-text); user-select: text; }
+.remote-countdown { display: flex; align-items: center; gap: 10px; }
+.remote-countdown progress { appearance: none; width: 220px; height: 4px; border: 0; }
+.remote-countdown progress::-webkit-progress-bar { background: var(--duo-pane-border); border-radius: 2px; }
+.remote-countdown progress::-webkit-progress-value { background: var(--duo-accent); border-radius: 2px; }
+
+.remote-fingerprint { display: inline-flex; flex-direction: column; align-self: flex-start; gap: 4px; padding: 10px 14px;
+  font-family: var(--duo-font-mono); font-size: 14px; letter-spacing: 0.5px; color: var(--duo-text); user-select: text;
+  background: var(--duo-bar); border: 1px solid var(--duo-pane-border); border-radius: 8px; }
+
+.remote-steps { display: flex; flex-wrap: wrap; gap: 18px; margin: 0; padding: 0; list-style: none; color: var(--duo-faint); }
+.remote-steps li { display: flex; align-items: center; gap: 6px; }
+.remote-steps li span { display: grid; place-items: center; width: 18px; height: 18px; font-size: 10px; border-radius: 50%;
+  border: 1px solid var(--duo-pane-border); }
+.remote-steps li[aria-current='step'] { color: var(--duo-text); font-weight: 700; }
+.remote-steps li[aria-current='step'] span { border-color: var(--duo-accent); color: var(--duo-accent); }
+.remote-steps li.remote-step-done { color: var(--duo-soft); }
+
+.duo-input.remote-code-field { height: 40px; font-size: 22px; font-weight: 700; letter-spacing: 5px; }
+
+.remote-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none;
+  border: 1px solid var(--duo-pane-border); border-radius: 8px; }
+.remote-list li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
+.remote-list li + li { border-top: 1px solid var(--duo-pane-border); }
+.remote-item { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.remote-item strong { font-size: 11.5px; color: var(--duo-text); }
+.remote-item span { font-size: 10px; color: var(--duo-dim); overflow-wrap: anywhere; }
+.remote-item span.remote-danger { color: var(--duo-accent); }
+
+.remote-browser { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--duo-pane-border);
+  border-radius: 8px; background: color-mix(in srgb, var(--duo-bar) 60%, transparent); }
+.remote-browser-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.remote-browser-path { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--duo-text); }
+.remote-dirs { display: flex; flex-direction: column; height: 180px; overflow: auto; border-top: 1px solid var(--duo-pane-border);
+  border-bottom: 1px solid var(--duo-pane-border); }
+.remote-dirs button { display: flex; align-items: center; gap: 8px; flex: none; height: 26px; padding: 0 8px; text-align: left;
+  font-family: var(--duo-font-mono); font-size: 11px; color: var(--duo-soft); border-radius: 4px; outline: none; }
+.remote-dirs button:is(:hover, :focus-visible) { color: var(--duo-text);
+  background: color-mix(in srgb, var(--duo-accent) 12%, transparent); }
+
+.ts-where { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--duo-bar); }

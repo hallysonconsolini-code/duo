@@ -4,12 +4,14 @@ import { type AccountInfo, type AppState, accountPalette } from '@shared/types'
 import type { NoticePrefs } from '@shared/types'
 import { TEAM_SOUNDS, VOLUME_LABELS, VOLUME_LEVELS, nearestVolume, previewSound } from './notices/sounds'
 import { screenKeys } from './options'
+import { RemoteSettings } from './remote/RemoteSettings'
 import {
   DuoButton, DuoField, DuoIcon, DuoMenuPicker, DuoToggle, SectionHeader, SectionLabel, SegmentedChoice,
 } from './ui'
 import './screens.css'
 
-type Tab = 'contas' | 'avisos'
+type Tab = 'contas' | 'avisos' | 'remoto'
+const TAB_LABELS: Record<Tab, string> = { contas: 'Contas', avisos: 'Avisos', remoto: 'Remoto' }
 
 /** Caminho com a pasta do usuário trocada por ~. */
 function tilde(path: string): string {
@@ -30,15 +32,17 @@ export function Settings(props: { state: AppState; onClose(): void; initialTab?:
           <h1>Ajustes</h1>
           <SegmentedChoice
             ariaLabel="Seção dos ajustes"
-            options={['contas', 'avisos'] as const}
+            options={['contas', 'avisos', 'remoto'] as const}
             selection={tab}
             onChange={setTab}
-            label={(t) => (t === 'contas' ? 'Contas' : 'Avisos')}
+            label={(t) => TAB_LABELS[t]}
           />
           <span className="screen-spacer" />
           <DuoButton onClick={props.onClose}>Fechar</DuoButton>
         </header>
-        {tab === 'contas' ? <Accounts accounts={props.state.accounts} /> : <NoticeSettings prefs={props.state.noticePrefs} />}
+        {tab === 'contas' && <Accounts accounts={props.state.accounts} />}
+        {tab === 'avisos' && <NoticeSettings prefs={props.state.noticePrefs} />}
+        {tab === 'remoto' && <RemoteSettings state={props.state} />}
       </div>
     </div>
   )
