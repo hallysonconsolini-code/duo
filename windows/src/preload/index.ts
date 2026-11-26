@@ -27,3 +27,4 @@ const api: DuoAPI = {
 }
 
 contextBridge.exposeInMainWorld('duo', api)
+contextBridge.exposeInMainWorld('duoUiGallery', process.env.DUO_UI_GALLERY === '1')

@@ -1,0 +1,160 @@
+/* Estilos dos componentes (porte do Controls.swift).
+   [data-force] repete hover/pressionado/foco para a galeria mostrar os estados parados. */
+
+.duo-btn, .duo-field, .duo-menu-row, .duo-segment, .duo-glyph, .duo-toggle {
+  margin: 0; border: 0; background: transparent; cursor: pointer; user-select: none;
+  font-family: var(--duo-font-mono); outline: none;
+}
+.duo-btn:disabled, .duo-field:disabled, .duo-segment:disabled, .duo-glyph:disabled, .duo-toggle:disabled {
+  cursor: default;
+}
+
+/* ---- DuoButton ---- */
+.duo-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--duo-space-3);
+  height: var(--duo-height-button); padding: 0 12px; flex: none;
+  font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap;
+  border: 1px solid transparent; border-radius: var(--duo-radius);
+  transition: background-color 0.12s ease-out, border-color 0.12s ease-out, color 0.12s ease-out;
+}
+
+.duo-btn-primary { color: var(--duo-text); background: color-mix(in srgb, var(--duo-accent) 88%, transparent); }
+.duo-btn-primary:is(:hover, [data-force='hover']) { background: var(--duo-accent); }
+.duo-btn-primary:is(:active, [data-force='pressed']) { background: color-mix(in srgb, var(--duo-accent) 70%, transparent); }
+
+.duo-btn-secondary {
+  color: var(--duo-soft); border-color: var(--duo-pane-border);
+  background: color-mix(in srgb, var(--duo-bar) 60%, transparent);
+}
+.duo-btn-secondary:is(:hover, [data-force='hover']) {
+  color: var(--duo-text); background: var(--duo-bar);
+  border-color: color-mix(in srgb, var(--duo-dim) 60%, transparent);
+}
+.duo-btn-secondary:is(:active, [data-force='pressed']) { color: var(--duo-text); background: var(--duo-pane-border); }
+
+.duo-btn-ghost { color: var(--duo-dim); padding: 0 8px; }
+.duo-btn-ghost:is(:hover, [data-force='hover']) { color: var(--duo-text); background: var(--duo-bar); }
+.duo-btn-ghost:is(:active, [data-force='pressed']) { color: var(--duo-text); background: var(--duo-pane-border); }
+
+.duo-btn:is(:focus-visible, [data-force='focus']) {
+  border-color: color-mix(in srgb, var(--duo-accent) 70%, transparent);
+}
+
+.duo-btn:disabled { color: var(--duo-faint); background: transparent; }
+.duo-btn-primary:disabled {
+  color: color-mix(in srgb, var(--duo-text) 35%, transparent);
+  background: color-mix(in srgb, var(--duo-accent) 22%, transparent);
+}
+.duo-btn-secondary:disabled { border-color: var(--duo-pane-border); }
+
+/* ---- DuoMenuPicker ---- */
+.duo-field {
+  display: inline-flex; align-items: center; gap: var(--duo-space-3); flex: none;
+  height: var(--duo-height-field); padding: 0 8px; font-size: 11px; color: var(--duo-soft); text-align: left;
+  background: color-mix(in srgb, var(--duo-bar) 60%, transparent);
+  border: 1px solid var(--duo-pane-border); border-radius: var(--duo-radius);
+}
+.duo-field:is(:hover, :active, [data-force='hover'], [aria-expanded='true']):not(:disabled) {
+  color: var(--duo-text); background: var(--duo-bar);
+  border-color: color-mix(in srgb, var(--duo-dim) 60%, transparent);
+}
+.duo-field:is(:focus-visible, [data-force='focus'], [aria-expanded='true']):not(:disabled) {
+  border-color: color-mix(in srgb, var(--duo-accent) 70%, transparent);
+}
+.duo-field:disabled { color: var(--duo-faint); }
+.duo-field-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.duo-field-chevron { display: flex; opacity: 0.7; }
+.duo-swatch { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+
+.duo-menu {
+  display: flex; flex-direction: column; gap: 1px; padding: 4px; overflow-y: auto;
+  background: var(--duo-bg); border: 1px solid var(--duo-pane-border); border-radius: var(--duo-radius-group);
+}
+.duo-menu-floating { position: fixed; z-index: 1000; box-shadow: 0 8px 24px rgb(0 0 0 / 0.6); }
+.duo-menu-row {
+  display: flex; align-items: center; gap: var(--duo-space-4); flex: none;
+  height: var(--duo-height-field); padding: 0 8px; font-size: 11px; color: var(--duo-soft);
+  text-align: left; white-space: nowrap; border-radius: var(--duo-radius-chip);
+}
+.duo-menu-row:is(:hover, :focus-visible, [data-force='hover']) {
+  color: var(--duo-text); background: color-mix(in srgb, var(--duo-accent) 14%, transparent);
+}
+.duo-menu-row[aria-selected='true'] { color: var(--duo-text); font-weight: 700; }
+.duo-menu-check { display: flex; width: 10px; flex: none; color: var(--duo-accent); }
+.duo-menu-label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.duo-menu-detail { font-size: 10px; font-weight: 400; color: var(--duo-dim); }
+
+/* ---- SegmentedChoice ---- */
+.duo-segmented {
+  --duo-tint: var(--duo-accent);
+  display: inline-flex; gap: 2px; padding: 2px; flex: none;
+  background: color-mix(in srgb, var(--duo-bar) 60%, transparent);
+  border: 1px solid var(--duo-pane-border); border-radius: var(--duo-radius-group);
+}
+.duo-segment {
+  height: var(--duo-height-segment); padding: 0 6px; font-size: 10.5px; line-height: 1; color: var(--duo-dim);
+  border: 1px solid transparent; border-radius: var(--duo-radius-chip);
+}
+.duo-segment:is(:hover, [data-force='hover']):not(:disabled, [aria-checked='true']) {
+  color: var(--duo-soft); background: color-mix(in srgb, var(--duo-pane-border) 60%, transparent);
+}
+.duo-segment[aria-checked='true'] {
+  font-weight: 700; color: var(--duo-tint);
+  background: color-mix(in srgb, var(--duo-tint) 14%, transparent);
+  border-color: color-mix(in srgb, var(--duo-tint) 35%, transparent);
+}
+.duo-segment:disabled { color: var(--duo-faint); }
+.duo-segment:is(:focus-visible, [data-force='focus']) {
+  border-color: color-mix(in srgb, var(--duo-accent) 70%, transparent);
+}
+
+/* ---- CountStepper ---- */
+.duo-stepper {
+  display: inline-flex; align-items: center; height: var(--duo-height-stepper); padding: 0 2px; flex: none;
+  font-family: var(--duo-font-mono); font-size: 11px;
+  background: color-mix(in srgb, var(--duo-bar) 60%, transparent);
+  border: 1px solid var(--duo-pane-border); border-radius: var(--duo-radius);
+}
+.duo-stepper-value { min-width: 14px; text-align: center; font-weight: 700; }
+.duo-glyph {
+  min-width: 18px; height: 20px; padding: 0; font-size: 11px; color: var(--duo-faint);
+  border: 1px solid transparent; border-radius: var(--duo-radius-chip);
+}
+.duo-glyph:is(:hover, [data-force='hover']):not(:disabled) { color: var(--duo-text); }
+.duo-glyph:is(:active, [data-force='pressed']):not(:disabled) { background: var(--duo-pane-border); }
+.duo-glyph:is(:focus-visible, [data-force='focus']) {
+  color: var(--duo-text); border-color: color-mix(in srgb, var(--duo-accent) 70%, transparent);
+}
+.duo-glyph:disabled { opacity: 0.4; }
+
+/* ---- DuoToggle ---- */
+.duo-toggle { display: flex; align-items: flex-start; gap: var(--duo-space-6); width: 100%; padding: 0; text-align: left; }
+.duo-switch {
+  position: relative; width: 28px; height: 16px; margin-top: 1px; flex: none; border-radius: 8px;
+  background: var(--duo-bar); box-shadow: inset 0 0 0 1px var(--duo-pane-border);
+  transition: background-color 0.15s ease-out;
+}
+.duo-knob {
+  position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--duo-text); transition: transform 0.15s ease-out;
+}
+.duo-toggle:is(:hover, [data-force='hover']):not(:disabled) .duo-switch {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--duo-dim) 60%, transparent);
+}
+.duo-toggle[aria-checked='true'] .duo-switch { background: color-mix(in srgb, var(--duo-accent) 90%, transparent); box-shadow: none; }
+.duo-toggle[aria-checked='true'] .duo-knob { transform: translateX(12px); }
+.duo-toggle:disabled .duo-knob { background: var(--duo-dim); }
+.duo-toggle[aria-checked='true']:disabled .duo-switch { background: color-mix(in srgb, var(--duo-accent) 30%, transparent); }
+.duo-toggle:is(:focus-visible, [data-force='focus']) .duo-switch {
+  outline: 1px solid color-mix(in srgb, var(--duo-accent) 70%, transparent); outline-offset: 2px;
+}
+.duo-toggle-text { display: flex; flex-direction: column; gap: 3px; }
+.duo-toggle-title { font-size: 11.5px; font-weight: 700; color: var(--duo-text); }
+.duo-toggle-detail { font-size: 10px; color: var(--duo-dim); }
+.duo-toggle:disabled :is(.duo-toggle-title, .duo-toggle-detail) { color: var(--duo-faint); }
+
+/* ---- SectionHeader ---- */
+.duo-section { display: flex; align-items: baseline; gap: var(--duo-space-5); font-family: var(--duo-font-mono); }
+.duo-section-text { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.duo-section-title { margin: 0; font-size: 12px; font-weight: 700; color: var(--duo-text); }
+.duo-section-subtitle { font-size: 10px; color: var(--duo-dim); }

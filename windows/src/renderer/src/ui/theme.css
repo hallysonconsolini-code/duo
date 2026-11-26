@@ -1,0 +1,37 @@
+/* Porte do Theme.swift e das medidas do Controls.swift. Só tema escuro, como no Mac. */
+:root {
+  --duo-bg: #000000;
+  --duo-pane-border: #1f2937;
+  --duo-bar: #101010;
+  --duo-sep: #111827;
+  --duo-text: #ffffff;
+  --duo-soft: #b6b7c0;
+  --duo-dim: #6b7280;
+  --duo-faint: #4b5563;
+  --duo-accent: #ef4444;
+  --duo-accent-soft: #fecaca;
+  --duo-green: #34d399;
+  --duo-yellow: #facc15;
+  --duo-sky: #38bdf8;
+  --duo-terminal-text: #e2e8f0;
+
+  --duo-radius-chip: 4px;
+  --duo-radius: 5px;
+  --duo-radius-group: 6px;
+
+  --duo-space-1: 2px;
+  --duo-space-2: 4px;
+  --duo-space-3: 6px;
+  --duo-space-4: 8px;
+  --duo-space-5: 10px;
+  --duo-space-6: 12px;
+
+  --duo-height-segment: 20px;
+  --duo-height-stepper: 22px;
+  --duo-height-field: 24px;
+  --duo-height-button: 26px;
+
+  /* SF Mono no Mac; Cascadia Mono / Consolas no Windows. */
+  --duo-font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, Menlo, monospace;
+  --duo-font-size: 11.5px;
+}
