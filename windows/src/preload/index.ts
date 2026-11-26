@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { type DuoAPI, IPC } from '@shared/ipc'
+import { type DuoAPI, IPC, type UICommand } from '@shared/ipc'
 import type { AppState, Catalog } from '@shared/types'
 
 const api: DuoAPI = {
@@ -38,6 +38,21 @@ const api: DuoAPI = {
   roleArchive: (id) => ipcRenderer.invoke(IPC.roleArchive, id),
   teamSave: (name, slots) => ipcRenderer.invoke(IPC.teamSave, name, slots),
   teamRemove: (id) => ipcRenderer.invoke(IPC.teamRemove, id),
+  layoutApply: (ws, id) => ipcRenderer.invoke(IPC.layoutApply, ws, id),
+  layoutBalance: (ws) => ipcRenderer.invoke(IPC.layoutBalance, ws),
+  layoutRemoveEmpty: (ws) => ipcRenderer.invoke(IPC.layoutRemoveEmpty, ws),
+  layoutSetZones: (ws, zones) => ipcRenderer.invoke(IPC.layoutSetZones, ws, zones),
+  layoutSave: (ws, name) => ipcRenderer.invoke(IPC.layoutSave, ws, name),
+  layoutRemove: (id) => ipcRenderer.invoke(IPC.layoutRemove, id),
+  paneMoveToZone: (pane, zone) => ipcRenderer.invoke(IPC.paneMoveToZone, pane, zone),
+  paneMoveToNewZone: (pane, edge, target) => ipcRenderer.invoke(IPC.paneMoveToNewZone, pane, edge, target),
+  paneSwap: (a, b) => ipcRenderer.invoke(IPC.paneSwap, a, b),
+  setSidebarVisible: (visible) => ipcRenderer.invoke(IPC.setSidebarVisible, visible),
+  onUICommand(cb) {
+    const listener = (_e: unknown, command: UICommand) => cb(command)
+    ipcRenderer.on(IPC.uiCommand, listener)
+    return () => ipcRenderer.removeListener(IPC.uiCommand, listener)
+  },
   openWorkspace: () => ipcRenderer.invoke(IPC.openWorkspace),
   closeWorkspace: (id) => ipcRenderer.invoke(IPC.closeWorkspace, id),
   selectWorkspace: (id) => ipcRenderer.invoke(IPC.selectWorkspace, id),

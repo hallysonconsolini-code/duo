@@ -1,5 +1,6 @@
 import type { Role, RoleID } from './roles'
 import type { TeamSlot, TeamTemplate } from './teams'
+import type { ZoneTemplate } from './layout'
 
 // Modelo de dados do Duo, compatível com o JSON do app Mac (Models.swift / Workspace.swift).
 // Os ids são UUIDs em texto, em maiúsculas como no Swift.
@@ -88,6 +89,8 @@ export interface AppState {
   accounts: AccountInfo[]
   workspaces: Workspace[]
   selectedID?: string
+  /** Barra lateral visível (lembrada entre aberturas). */
+  sidebarVisible: boolean
   runtime: Record<string, PaneRuntime>
   ready: boolean
 }
@@ -99,9 +102,6 @@ export function nextPaneName(ws: Workspace): string {
   return `p${n}`
 }
 
-export function zoneIDs(node: SplitNode): string[] {
-  return 'zone' in node ? [node.zone] : node.children.flatMap(zoneIDs)
-}
 
 /** claude-sonnet-5-5 → "sonnet 5.5" (TerminalModelChip.family do Mac). */
 export function modelFamily(id: string): string {
@@ -133,6 +133,12 @@ export interface Catalog {
   teams: TeamTemplate[]
   /** Última conta escolhida para cada papel. */
   lastAccounts: Record<RoleID, string>
+  /** Modelos de zonas: os prontos e os salvos pelo usuário. */
+  layouts: LayoutInfo[]
+}
+
+export interface LayoutInfo extends ZoneTemplate {
+  builtIn: boolean
 }
 
 /**
