@@ -47,6 +47,15 @@ export class TeamStore {
     return template
   }
 
+  /** Junta equipes salvas de outro teams.json (importação). Devolve quantas entraram. */
+  merge(templates: readonly TeamTemplate[]): number {
+    const fresh = templates.filter((t) => !isBuiltInTeam(t.id) && !this.custom.some((c) => c.id === t.id))
+    if (!fresh.length) return 0
+    this.custom = [...this.custom, ...fresh]
+    this.save()
+    return fresh.length
+  }
+
   remove(id: string): void {
     if (isBuiltInTeam(id)) return
     this.custom = this.custom.filter((t) => t.id !== id)

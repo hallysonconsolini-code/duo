@@ -47,6 +47,19 @@ export class RoleStore {
     return this.store
   }
 
+  /**
+   * Junta papéis de outro roles.json (importação do Duo Swift): customizados novos entram,
+   * edições de papéis do Duo só onde este Duo não tem edição. Devolve quantos entraram.
+   */
+  merge(other: RolesFile): number {
+    const custom = other.custom.filter((r) => !this.store.custom.some((c) => c.id === r.id))
+    const overrides = other.overrides.filter((r) => !this.isEdited(r.id))
+    if (!custom.length && !overrides.length) return 0
+    this.store = { overrides: [...this.store.overrides, ...overrides], custom: [...this.store.custom, ...custom] }
+    this.save()
+    return custom.length + overrides.length
+  }
+
   /** Papéis para escolher: os 5 do Duo (com edições) e os customizados não arquivados. */
   get all(): Role[] {
     return allRoles(this.store)

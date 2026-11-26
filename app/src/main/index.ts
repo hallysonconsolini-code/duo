@@ -40,11 +40,16 @@ const cockpit = new Cockpit({
   },
   catalogChanged() {
     win?.webContents.send(IPC.catalog, cockpit.catalog())
-    remoteHost?.scheduleState()
+    remoteHost?.catalogChanged()
   },
   notice(event) {
     win?.webContents.send(IPC.notice, event)
+  },
+  remoteNotice(event) {
     remoteHost?.notice(event)
+  },
+  remoteTeamDone(event) {
+    remoteHost?.teamDone(event)
   },
   playSound(id, volume) {
     win?.webContents.send(IPC.playSound, id, volume)
@@ -92,7 +97,12 @@ const remoteHost: RemoteHost = new RemoteHost(cockpit, () => cockpit.host.stateC
 const remotes = new RemoteClients({
   changed: () => cockpit.host.stateChanged(),
   ptyData: (paneID, data) => win?.webContents.send(IPC.ptyData, paneID, data),
-  notice: (event) => win?.webContents.send(IPC.notice, event),
+  // Avisos de um anfitrião: mesma regra, com as preferências deste Duo.
+  notice: (event) => {
+    if (cockpit.workspaces.noticePrefs.enabled) win?.webContents.send(IPC.notice, event)
+  },
+  teamDone: (event) => cockpit.alertTeamDone(event),
+  catalog: (hostID, catalog) => win?.webContents.send(IPC.remoteCatalogChanged, hostID, catalog),
 })
 
 function fullState(): AppState {
@@ -123,6 +133,8 @@ function createWindow(): void {
     backgroundColor: '#0E0F13',
     title: 'Duo',
     autoHideMenuBar: true,
+    // No app instalado o ícone vem do executável; em dev (Windows/Linux), do build/icon.png.
+    ...(process.platform !== 'darwin' && !app.isPackaged ? { icon: join(__dirname, '../../build/icon.png') } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -200,6 +212,9 @@ function buildMenu(): void {
       ],
     },
     ...(app.isPackaged ? [] : [{ role: 'viewMenu' as const }]),
+    ...(isMac || process.env.DUO_SWIFT_DIR
+      ? [{ label: 'Arquivo', submenu: [{ label: 'Importar do Duo (Swift)…', click: () => sendUI('swiftImport') }] }]
+      : []),
     { role: 'windowMenu' },
     {
       role: 'help',
@@ -241,6 +256,9 @@ async function chooseFolder(): Promise<string | undefined> {
 
 function registerIPC(): void {
   ipcMain.handle(IPC.getState, () => fullState())
+  ipcMain.handle(IPC.swiftImportSummary, () => cockpit.swiftSummary())
+  ipcMain.handle(IPC.swiftImportApply, () => cockpit.importSwift())
+  ipcMain.handle(IPC.swiftImportDismiss, () => cockpit.dismissSwiftImport())
   ipcMain.handle(IPC.getNoticePrefs, () => cockpit.workspaces.noticePrefs)
   ipcMain.handle(IPC.openConfigDir, async (_e, accountID: string) => {
     const account = cockpit.accounts.account(accountID)
@@ -323,8 +341,16 @@ function registerIPC(): void {
     const host = remotes.hostOf(ws)
     return host ? remotes.request(host, 'layoutSetZones', ws, zones) : cockpit.setZones(ws, zones)
   })
-  ipcMain.handle(IPC.layoutSave, (_e, ws: string, name: string) => cockpit.saveLayout(ws, String(name ?? '')))
-  ipcMain.handle(IPC.layoutRemove, (_e, id: string) => cockpit.removeLayout(id))
+  // Modelos de layout de workspace remoto ficam no anfitrião.
+  ipcMain.handle(IPC.layoutSave, (_e, ws: string, name: string) => {
+    const host = remotes.hostOf(ws)
+    return host ? remotes.request(host, 'layoutSave', ws, String(name ?? '')) : cockpit.saveLayout(ws, String(name ?? ''))
+  })
+  ipcMain.handle(IPC.layoutRemove, (_e, id: string) => {
+    if (cockpit.layouts.custom.some((l) => l.id === id)) return cockpit.removeLayout(id)
+    const host = remotes.hostOfLayout(id)
+    return host ? remotes.request(host, 'layoutRemove', id) : undefined
+  })
   ipcMain.handle(IPC.paneMoveToZone, (_e, pane: string, zone: string) => {
     const host = remotes.hostOf(pane)
     return host ? remotes.request(host, 'paneMoveToZone', pane, zone) : cockpit.movePaneToZone(pane, zone)
@@ -414,6 +440,7 @@ if (!app.requestSingleInstanceLock()) {
   })
   app.whenReady().then(async () => {
     app.setAppUserModelId('com.hallysonconsolini.duo')
+    if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(join(__dirname, '../../build/icon.png'))
     // UA sem "Electron/…": o claude.ai e o login do Google tratam como Chrome comum.
     app.userAgentFallback = cleanUserAgent(app.userAgentFallback)
     buildMenu()

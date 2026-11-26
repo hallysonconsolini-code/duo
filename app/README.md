@@ -158,3 +158,21 @@ Ao usar `DUO_DEV_CDP`, escolha uma porta livre e confira se a janela encontrada 
 
 ## Testes no Windows
 Veja [TESTE-WINDOWS.md](TESTE-WINDOWS.md).
+
+## Transição do Duo Swift (Mac)
+- Na primeira abertura no Mac (sem workspaces), o Duo Next oferece importar o Duo Swift de `~/Library/Application Support/Duo`. Depois, fica em Arquivo > Importar do Duo (Swift)….
+- **O que entra:** contas, papéis, equipes, layouts e workspaces com painéis, retomando as conversas. Nada é duplicado.
+- **Só leitura:** a pasta do Swift nunca é gravada, e os arquivos do Chromium que ficaram lá são ignorados.
+- **Logins:** a Conta 1 usa `~/.claude`. As contas isoladas continuam usando `Accounts/<id>/claude` dentro da pasta do Swift (campo `claudeConfigPath`), então o login e as sessões seguem valendo. O Claude Code dessas contas continua gravando ali, como no Swift.
+- O login do claude.ai (cookies do WebKit) não migra.
+- Não deixe o mesmo workspace aberto nos dois apps ao mesmo tempo: os dois retomariam a mesma conversa.
+- Teste com cópia: `DUO_SWIFT_DIR=<cópia>`, `DUO_DATA_DIR=<temporário>` e `DUO_CLAUDE=<claude falso>`. Com o falso, nenhuma sessão de verdade é retomada.
+
+## Atualização no Mac
+- O Squirrel.Mac (electron-updater) exige assinatura válida, e o Duo Next é assinado ad-hoc.
+- Por isso o app procura `Duo-Next-<versão>-<arch>.dmg` na última release, baixa para Downloads, abre e explica o passo de arrastar, como o `Updater.swift`.
+- O workflow só anexa o dmg à release com a variável `ATTACH_MAC_DMG=true`: o updater do Swift escolhe o primeiro asset `.dmg` da release, qualquer que seja o nome.
+
+## Ícone
+- `build/icon.icns` é o `Resources/AppIcon.icns` do app Swift.
+- `build/icon.ico` e `build/icon.png` foram gerados a partir dele (`scripts/make-ico.mjs`, que explica como).

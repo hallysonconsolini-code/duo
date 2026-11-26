@@ -1,6 +1,7 @@
 import type { Role, RoleID } from './roles'
 import type { TeamSlot, TeamTemplate } from './teams'
 import type { Edge } from './layout'
+import type { SwiftImportResult, SwiftImportSummary } from './swiftImport'
 import type { HostConfigPatch, HostInterface, RemoteDirListing, RemoteProbe } from './remote'
 import type { Account, AppState, NoticeEvent, NoticePrefs, SplitNode, Catalog, NewMemberRequest, OpenTeamRequest } from './types'
 
@@ -54,6 +55,9 @@ export const IPC = {
   checkForUpdates: 'duo:check-for-updates',
   installUpdate: 'duo:install-update',
   getNoticePrefs: 'duo:get-notice-prefs',
+  swiftImportSummary: 'duo:swift-import-summary',
+  swiftImportApply: 'duo:swift-import-apply',
+  swiftImportDismiss: 'duo:swift-import-dismiss',
   hostInterfaces: 'duo:host-interfaces',
   hostSetConfig: 'duo:host-set-config',
   hostStartPairing: 'duo:host-start-pairing',
@@ -66,6 +70,7 @@ export const IPC = {
   remoteListDir: 'duo:remote-list-dir',
   remoteOpenTeam: 'duo:remote-open-team',
   remoteCatalog: 'duo:remote-catalog',
+  remoteCatalogChanged: 'duo:remote-catalog-changed',
   openConfigDir: 'duo:open-config-dir',
   clipboardRead: 'duo:clipboard-read',
   clipboardWrite: 'duo:clipboard-write',
@@ -73,7 +78,7 @@ export const IPC = {
 } as const
 
 /** Pedidos do menu do app para a interface. */
-export type UICommand = 'saveLayout' | 'openLayoutPicker' | 'toggleZoom'
+export type UICommand = 'saveLayout' | 'openLayoutPicker' | 'toggleZoom' | 'swiftImport'
 
 /** Campos editáveis de uma conta. */
 export type AccountPatch = Partial<Pick<Account, 'name' | 'colorHex' | 'usesDefaultClaudeConfig'>>
@@ -175,6 +180,14 @@ export interface DuoAPI {
   /** A área de transferência tem imagem e nenhum texto (o Claude Code lê a imagem sozinho). */
   clipboardHasOnlyImage(): Promise<boolean>
 
+  // Importação do Duo Swift (Mac). AppState.offerSwiftImport diz quando oferecer.
+  /** O que seria importado; undefined = não há Duo Swift. Também pelo menu Arquivo. */
+  swiftImportSummary(): Promise<SwiftImportSummary | undefined>
+  /** Importa (sem duplicar) e sobe os painéis com a retomada das conversas. */
+  swiftImportApply(): Promise<SwiftImportResult>
+  /** Não importar agora (não oferece de novo ao abrir; continua no menu). */
+  swiftImportDismiss(): Promise<void>
+
   // Duo remoto: anfitrião (o estado vem em AppState.host)
   /** Interfaces onde o anfitrião pode escutar (loopback, LAN, Tailscale, todas). */
   hostInterfaces(): Promise<HostInterface[]>
@@ -197,8 +210,10 @@ export interface DuoAPI {
   remoteListDir(hostID: string, path?: string): Promise<RemoteDirListing>
   /** Abre equipe numa pasta do anfitrião (contas e papéis são os de lá: ver remoteCatalog). */
   remoteOpenTeam(hostID: string, request: OpenTeamRequest): Promise<string | undefined>
-  /** Papéis, equipes e layouts do anfitrião. */
+  /** Papéis, equipes e layouts do anfitrião (o último recebido). */
   remoteCatalog(hostID: string): Promise<Catalog | undefined>
+  /** O catálogo de um anfitrião mudou (chega logo depois de conectar e a cada mudança lá). */
+  onRemoteCatalog(cb: (hostID: string, catalog: Catalog) => void): () => void
 
   // Atualização
   /** Procura versão nova; `interactive` mostra o resultado em diálogo. */

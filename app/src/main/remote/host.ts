@@ -28,7 +28,7 @@ import {
   type RemoteMethod,
   type RemoteSnapshot,
 } from '@shared/remote'
-import type { NoticeEvent, OpenTeamRequest } from '@shared/types'
+import type { NoticeEvent, OpenTeamRequest, TeamDoneEvent } from '@shared/types'
 import type { Cockpit } from '../cockpit'
 import { Paths } from '../paths'
 import { type HostCert, loadOrCreateCert } from './cert'
@@ -373,6 +373,7 @@ export class RemoteHost {
     this.save()
     this.send(c, { t: 'welcome', deviceID: device.id, protocol: REMOTE_PROTOCOL })
     this.send(c, { t: 'state', s: this.snapshot() })
+    this.send(c, { t: 'catalog', c: this.cockpit.catalog() })
     this.onChange()
   }
 
@@ -403,7 +404,6 @@ export class RemoteHost {
       workspaces,
       runtime: state.runtime,
       accounts: state.accounts.map((a) => ({ id: a.id, name: a.name, colorHex: a.colorHex })),
-      catalog: this.cockpit.catalog(),
     }
   }
 
@@ -421,12 +421,21 @@ export class RemoteHost {
     return false
   }
 
+  /** Papéis, equipes ou layouts mudaram (evento próprio: não vai em todo `state`). */
+  catalogChanged(): void {
+    if (this.hasClients()) this.broadcast({ t: 'catalog', c: this.cockpit.catalog() })
+  }
+
   ptyOut(paneID: string, data: string): void {
     if (this.hasClients()) this.broadcast({ t: 'out', p: paneID, d: data })
   }
 
   notice(event: NoticeEvent): void {
     if (this.hasClients()) this.broadcast({ t: 'notice', n: event })
+  }
+
+  teamDone(event: TeamDoneEvent): void {
+    if (this.hasClients()) this.broadcast({ t: 'teamDone', e: event })
   }
 
   // MARK: Pedidos
@@ -470,7 +479,7 @@ export class RemoteHost {
         const req = a[0] as OpenTeamRequest
         if (!req || typeof req.directory !== 'string' || !Array.isArray(req.slots)) throw new Error('Pedido inválido.')
         if (!statSync(req.directory, { throwIfNoEntry: false })?.isDirectory()) throw new Error('A pasta não existe no anfitrião.')
-        return cp.openTeam({ ...req, workspaceID: req.workspaceID, slots: req.slots.slice(0, 12) })
+        return cp.openTeam({ ...req, workspaceID: req.workspaceID, slots: req.slots.slice(0, 12) }, false)
       }
       case 'newMember':
         return cp.newMember({ workspaceID: str(0), otherAccount: a[1] === true, focusedPaneID: a[2] as string | undefined })
@@ -502,6 +511,10 @@ export class RemoteHost {
       }
       case 'paneSwap':
         return cp.swapPanes(str(0), str(1))
+      case 'layoutSave':
+        return cp.saveLayout(str(0), str(1))
+      case 'layoutRemove':
+        return cp.removeLayout(str(0))
       case 'listDir':
         return listDir(typeof a[0] === 'string' ? a[0] : undefined)
       case 'ptyScreen':

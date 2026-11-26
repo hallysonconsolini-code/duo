@@ -10,6 +10,13 @@ import * as Zones from './zones'
 import { syncZones, zoneForNewPane } from './zones'
 import { type Edge, balanced as balancedZones, isBuiltInLayout, sameShape } from '@shared/layout'
 import { TeamStore } from './teamStore'
+import { readSwift, summarize, swiftDir } from './swiftImport'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { loadRoles } from '@shared/roles'
+import { loadTeams } from '@shared/teams'
+import type { ZoneTemplate } from '@shared/layout'
+import type { SwiftImportResult, SwiftImportSummary } from '@shared/swiftImport'
 import { TerminalSession } from './terminal'
 import { createWorktree } from './worktrees'
 import { type RoleID, buildTeamPrompt, isBuiltInRole } from '@shared/roles'
@@ -19,6 +26,7 @@ import {
   type LocalState,
   type NewMemberRequest,
   type NoticeEvent,
+  type TeamDoneEvent,
   type NoticePrefs,
   type OpenTeamRequest,
   type RoleInfo,
@@ -48,6 +56,9 @@ export interface CockpitHost {
   playSound(id: string, volume: number): void
   /** Notificação do sistema; clicar nela vai até o painel. `key` substitui a anterior. */
   systemNotify(title: string, body: string, paneID: string, key: string): void
+  /** Para o anfitrião remoto: "painel terminou" e "equipe terminou", sem filtro de preferências. */
+  remoteNotice?(event: NoticeEvent): void
+  remoteTeamDone?(event: TeamDoneEvent): void
   /** A janela do Duo está em primeiro plano. */
   isAppActive(): boolean
   /** Pergunta sim/não ao usuário. */
@@ -119,6 +130,7 @@ export class Cockpit {
       workspaces: this.workspaces.workspaces,
       selectedID: this.workspaces.selectedID,
       version: this.host.version,
+      offerSwiftImport: this.offerSwiftImport,
       noticePrefs: this.workspaces.noticePrefs,
       sidebarVisible: this.workspaces.sidebarVisible,
       runtime,
@@ -318,6 +330,82 @@ export class Cockpit {
     this.host.layoutChanged?.()
   }
 
+  // MARK: Importação do Duo Swift
+
+  /** O que a importação do Duo Swift traria (undefined = não há Duo Swift). */
+  swiftSummary(): SwiftImportSummary | undefined {
+    const data = readSwift()
+    if (!data) return undefined
+    return summarize(data, {
+      accountIDs: new Set(this.accounts.accounts.map((a) => a.id)),
+      workspaceIDs: new Set(this.workspaces.workspaces.map((w) => w.id)),
+      directories: new Set(this.workspaces.workspaces.map((w) => w.directory)),
+      teamIDs: new Set(this.teams.custom.map((t) => t.id)),
+      layoutIDs: new Set(this.layouts.custom.map((l) => l.id)),
+    })
+  }
+
+  /** Oferecer a importação ao abrir: primeira abertura (sem workspaces) e ainda não decidida. */
+  get offerSwiftImport(): boolean {
+    if (this.workspaces.swiftImport || this.workspaces.workspaces.length > 0) return false
+    // Lê a pasta do Swift uma vez só (o estado é montado várias vezes por segundo).
+    this.swiftAvailable ??= !!readSwift()
+    return this.swiftAvailable
+  }
+  private swiftAvailable?: boolean
+
+  dismissSwiftImport(): void {
+    this.workspaces.swiftImport = 'declined'
+    this.changed()
+  }
+
+  /**
+   * Importa do Duo Swift sem duplicar. Na primeira abertura (sem workspaces), as contas do Swift
+   * substituem as contas padrão criadas pelo Duo Next; depois disso, só entram contas novas.
+   * Os painéis sobem com a retomada das conversas, como ao reabrir o app.
+   */
+  importSwift(): SwiftImportResult {
+    const data = readSwift()
+    const result: SwiftImportResult = { accounts: 0, workspaces: 0, panes: 0, roles: 0, teams: 0, layouts: 0 }
+    if (!data) return result
+    const fresh = this.workspaces.workspaces.length === 0
+    if (fresh && data.accounts.length) {
+      this.accounts.accounts = data.accounts
+      result.accounts = data.accounts.length
+    } else {
+      const known = new Set(this.accounts.accounts.map((a) => a.id))
+      const added = data.accounts.filter((a) => !known.has(a.id))
+      this.accounts.accounts = [...this.accounts.accounts, ...added]
+      result.accounts = added.length
+    }
+    this.accounts.save()
+
+    const swiftRoles = join(swiftDir(), 'roles.json')
+    if (existsSync(swiftRoles)) result.roles = this.roles.merge(loadRoles(swiftRoles))
+    result.teams = this.teams.merge(loadTeams(join(swiftDir(), 'teams.json')))
+    result.layouts = this.layouts.merge(data.layouts as ZoneTemplate[])
+
+    const ids = new Set(this.workspaces.workspaces.map((w) => w.id))
+    const dirs = new Set(this.workspaces.workspaces.map((w) => w.directory))
+    const fallbackAccount = this.accounts.accounts[0]?.id
+    for (const ws of data.workspaces) {
+      if (ids.has(ws.id) || dirs.has(ws.directory)) continue
+      for (const pane of ws.panes) {
+        if (!this.accounts.account(pane.accountID) && fallbackAccount) pane.accountID = fallbackAccount
+      }
+      syncZones(ws)
+      this.workspaces.workspaces.push(ws)
+      result.workspaces++
+      result.panes += ws.panes.length
+      for (const pane of ws.panes) if (pane.kind === 'claude') this.launch(pane)
+    }
+    if (!this.workspaces.selectedID) this.workspaces.selectedID = this.workspaces.workspaces[0]?.id
+    this.workspaces.swiftImport = 'done'
+    this.changed()
+    this.host.catalogChanged()
+    return result
+  }
+
   // MARK: Equipes
 
   /** Workspace já aberto nesta pasta, se houver. */
@@ -356,7 +444,8 @@ export class Cockpit {
    * a equipe entra no workspace dela. Com 2 ou mais que editam código, cada um ganha um
    * git worktree em .claude/worktrees/duo-pN, branch duo/pN.
    */
-  async openTeam(request: OpenTeamRequest): Promise<string | undefined> {
+  /** `select` false: pedido de um cliente remoto (a aba selecionada é de cada máquina). */
+  async openTeam(request: OpenTeamRequest, select = true): Promise<string | undefined> {
     const byID = request.workspaceID
       ? this.workspaces.workspaces.find((w) => w.id === request.workspaceID)
       : undefined
@@ -367,7 +456,7 @@ export class Cockpit {
       syncZones(ws)
       this.workspaces.workspaces.push(ws)
     }
-    this.workspaces.selectedID = ws.id
+    if (select || !this.workspaces.selectedID) this.workspaces.selectedID = ws.id
 
     const slots = request.slots.filter((s) => this.roles.isAvailable(s.role) || isBuiltInRole(s.role))
     if (slots.length === 0) {
@@ -593,20 +682,22 @@ export class Cockpit {
 
   /** Aviso no app de que um painel terminou. O renderer não mostra o do painel em foco. */
   private notifyFinished(paneID: string): void {
-    const prefs = this.workspaces.noticePrefs
     const ws = this.workspaces.workspaceContaining(paneID)
     const pane = ws?.panes.find((p) => p.id === paneID)
-    if (!prefs.enabled || !ws || !pane) return
+    if (!ws || !pane) return
     const role = pane.role ? this.roles.role(pane.role) : undefined
     const account = this.accounts.account(pane.accountID)
-    this.host.notice({
+    const event: NoticeEvent = {
       paneID,
       workspaceID: ws.id,
       paneName: pane.name,
       detail: role?.short ?? '',
       colorHex: role?.colorHex ?? account?.colorHex ?? '#B6B7C0',
       workspaceName: ws.name,
-    })
+    }
+    // Os clientes remotos recebem sempre e aplicam as preferências deles.
+    this.host.remoteNotice?.(event)
+    if (this.workspaces.noticePrefs.enabled) this.host.notice(event)
   }
 
   /**
@@ -629,6 +720,22 @@ export class Cockpit {
     const ws = this.workspaces.workspaceContaining(paneID)
     const pane = ws?.panes.find((p) => p.id === paneID)
     if (!ws || !pane) return
+    const event: TeamDoneEvent = {
+      workspaceID: ws.id,
+      workspaceName: ws.name,
+      paneID,
+      paneName: pane.name,
+      manager: pane.role === 'manager',
+    }
+    this.host.remoteTeamDone?.(event)
+    this.alertTeamDone(event)
+  }
+
+  /**
+   * Som (no máximo um a cada 3s) e, com o Duo em segundo plano, notificação do sistema, pelas
+   * preferências deste Duo. Vale para equipes locais e para as de um anfitrião remoto.
+   */
+  alertTeamDone(event: TeamDoneEvent): void {
     const prefs = this.workspaces.noticePrefs
     const active = this.host.isAppActive()
     if (prefs.sound && !(prefs.soundOnlyInBackground && active) && Date.now() - this.lastSound >= Cockpit.soundGapMs) {
@@ -636,8 +743,8 @@ export class Cockpit {
       this.host.playSound(prefs.soundChoice, prefs.volume)
     }
     if (!active && prefs.background) {
-      const who = pane.role === 'manager' ? `${pane.name} (gerente) encerrou o turno` : 'todos os painéis pararam'
-      this.host.systemNotify(`${ws.name} terminou`, who, paneID, `team-done-${ws.id}`)
+      const who = event.manager ? `${event.paneName} (gerente) encerrou o turno` : 'todos os painéis pararam'
+      this.host.systemNotify(`${event.workspaceName} terminou`, who, event.paneID, `team-done-${event.workspaceID}`)
     }
   }
 

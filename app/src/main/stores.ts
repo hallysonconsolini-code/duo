@@ -29,7 +29,8 @@ function writeJSON(file: string, value: unknown): void {
 }
 
 export function claudeConfigDir(account: Account): string | undefined {
-  return account.usesDefaultClaudeConfig ? undefined : join(Paths.accounts, account.id, 'claude')
+  if (account.usesDefaultClaudeConfig) return undefined
+  return account.claudeConfigPath ?? join(Paths.accounts, account.id, 'claude')
 }
 
 /** Pasta de login efetiva da conta (a Conta 1 usa ~/.claude, ou %USERPROFILE%\\.claude). */
@@ -105,6 +106,8 @@ export class WorkspaceStore {
   selectedID?: string
   /** Barra lateral visível; lembrada entre aberturas. */
   sidebarVisible = true
+  /** Importação do Duo Swift já feita ou recusada (não oferecer de novo). */
+  swiftImport?: 'done' | 'declined'
   /** Preferências dos avisos (Ajustes > Avisos). */
   noticePrefs: NoticePrefs = { ...DEFAULT_NOTICE_PREFS }
   private saveTimer?: NodeJS.Timeout
@@ -117,9 +120,13 @@ export class WorkspaceStore {
       syncZones(ws)
       return ws
     })
-    const prefs = readJSON<{ selectedWorkspace?: string; sidebarVisible?: boolean; notices?: Partial<NoticePrefs> }>(
-      Paths.prefsFile,
-    )
+    const prefs = readJSON<{
+      selectedWorkspace?: string
+      sidebarVisible?: boolean
+      notices?: Partial<NoticePrefs>
+      swiftImport?: 'done' | 'declined'
+    }>(Paths.prefsFile)
+    this.swiftImport = prefs?.swiftImport
     this.sidebarVisible = prefs?.sidebarVisible ?? true
     this.noticePrefs = sanitizeNoticePrefs({ ...DEFAULT_NOTICE_PREFS, ...prefs?.notices })
     this.selectedID = this.workspaces.find((w) => w.id === prefs?.selectedWorkspace)?.id ?? this.workspaces[0]?.id
@@ -155,6 +162,7 @@ export class WorkspaceStore {
       selectedWorkspace: this.selectedID,
       sidebarVisible: this.sidebarVisible,
       notices: this.noticePrefs,
+      swiftImport: this.swiftImport,
     })
   }
 }

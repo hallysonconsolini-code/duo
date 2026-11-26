@@ -136,3 +136,5 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; }
 .add-pane-menu button { text-align: left; padding: 6px 8px; border-radius: 5px; color: var(--soft); }
 .add-pane-menu button:hover { background: #1a1a1d; color: var(--text); }
 .add-pane-sep { height: 1px; background: #1f1f23; margin: 4px 2px; }
+.swift-import h3 { margin: 12px 0 0; font-size: 13px; color: var(--soft); }
+.swift-notes { color: var(--soft); font-size: 12px; margin: 8px 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }

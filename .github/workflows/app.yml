@@ -60,7 +60,8 @@ jobs:
   mac:
     runs-on: macos-latest
     permissions:
-      contents: read
+      # Anexar o dmg à release da tag (só com a variável ATTACH_MAC_DMG; ver o último passo).
+      contents: write
     defaults:
       run:
         working-directory: app
@@ -82,6 +83,19 @@ jobs:
           name: duo-next-mac
           path: app/release/*.dmg
           if-no-files-found: error
-      # TODO (transição): NÃO anexar o dmg do Electron à release enquanto o app Swift existir.
-      # O updater do Swift (Updater.swift) pega o primeiro asset .dmg da release e instalaria o
-      # app errado. Quando o Swift for aposentado, anexar aqui, como no job do Windows.
+      # Transição: o updater do Swift (Updater.swift) pega o PRIMEIRO asset .dmg da release, e o
+      # nome Duo-Next-x.y.z-<arch>.dmg também termina em .dmg. Por isso o dmg do Duo Next só é
+      # anexado quando a variável do repositório ATTACH_MAC_DMG for "true": ligue depois de o
+      # Swift filtrar pelo nome (ou de ele ser aposentado). O Duo Next procura só
+      # Duo-Next-<versão>-<arch>.dmg (updater.ts).
+      - name: Anexar à release
+        if: startsWith(github.ref, 'refs/tags/v') && vars.ATTACH_MAC_DMG == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for i in $(seq 1 40); do
+            gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 && break
+            echo "Release $GITHUB_REF_NAME ainda não existe; tentando de novo em 15s ($i/40)"
+            sleep 15
+          done
+          gh release upload "$GITHUB_REF_NAME" release/Duo-Next-*.dmg -R "$GITHUB_REPOSITORY" --clobber
